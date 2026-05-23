@@ -51,6 +51,25 @@ type Exporter struct {
 // instrumentation. Start the returned Exporter before pushing metrics
 // through Consumer.
 func BuildExporter(cfg ExporterConfig, agg *stats.Aggregator) (*Exporter, error) {
+	inner, err := newOTLPMetricsExporter(cfg, otlpOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return &Exporter{
+		inner:    inner,
+		consumer: &meteredConsumer{inner: inner, stats: agg},
+	}, nil
+}
+
+// otlpOptions tweaks the underlying otlphttpexporter for special-purpose
+// callers (e.g. Validate, which wants no retries and a tight timeout so the
+// failure surfaces in seconds rather than minutes).
+type otlpOptions struct {
+	disableRetries bool
+	timeout        time.Duration
+}
+
+func newOTLPMetricsExporter(cfg ExporterConfig, opts otlpOptions) (exporter.Metrics, error) {
 	factory := otlphttpexporter.NewFactory()
 	ocfg := factory.CreateDefaultConfig().(*otlphttpexporter.Config)
 	ocfg.ClientConfig.Endpoint = cfg.Endpoint
@@ -61,6 +80,12 @@ func BuildExporter(cfg ExporterConfig, agg *stats.Aggregator) (*Exporter, error)
 	// completes — lets us record per-call latency and surface errors
 	// synchronously to the TUI.
 	ocfg.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
+	if opts.disableRetries {
+		ocfg.RetryConfig.Enabled = false
+	}
+	if opts.timeout > 0 {
+		ocfg.ClientConfig.Timeout = opts.timeout
+	}
 
 	settings := exporter.Settings{
 		ID: component.NewID(factory.Type()),
@@ -77,11 +102,7 @@ func BuildExporter(cfg ExporterConfig, agg *stats.Aggregator) (*Exporter, error)
 	if err != nil {
 		return nil, fmt.Errorf("pipeline: create exporter: %w", err)
 	}
-
-	return &Exporter{
-		inner:    inner,
-		consumer: &meteredConsumer{inner: inner, stats: agg},
-	}, nil
+	return inner, nil
 }
 
 // Start delegates to the underlying exporter component.

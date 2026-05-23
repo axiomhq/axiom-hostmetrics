@@ -202,12 +202,12 @@ Human verifies:
 
 ## Stage 5 — Startup validation ping
 
-- [ ] In `pipeline.Validate(ctx, cfg) error`:
-  - [ ] Build a one-shot OTLP request with an empty `pmetric.Metrics` (zero resource metrics)
-  - [ ] Send via the exporter, observe response
-  - [ ] Return nil on success, wrap error with endpoint/dataset context on failure
-- [ ] Per project decision, accept that an empty payload may be rejected — if Axiom returns an error, surface it and let the human decide whether to fix in a follow-up. Do not silently downgrade to a 1-point payload.
-- [ ] Validation runs before the dashboard starts; failure shows the error and offers `r` to reconfigure or `q` to quit.
+- [x] In `pipeline.Validate(ctx, cfg *config.Config) error`:
+  - [x] Builds a one-shot OTLP exporter with retries disabled and a 10s timeout so the failure surfaces fast
+  - [x] Sends an empty `pmetric.Metrics` (zero resource metrics)
+  - [x] Returns nil on success, wraps the error with endpoint / dataset / masked-token context on failure
+- [x] Accepts that an empty payload may be rejected by Axiom — error is surfaced verbatim, no silent downgrade.
+- [ ] Validation runs before the dashboard starts; failure shows the error and offers `r` to reconfigure or `q` to quit. *(Wired into the TUI in Stage 6; the function itself is in place.)*
 
 ### 🛑 HUMAN CHECKPOINT 5
 

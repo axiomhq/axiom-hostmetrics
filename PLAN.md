@@ -137,25 +137,25 @@ Human verifies:
 
 We wire the OTLP exporter before the receiver so we can drive it with synthetic data and confirm the wire format / auth / headers work in isolation. **No Axiom yet** — point at `https://httpbin.org/anything` or a local `nc`/`mitmproxy` to inspect the POST.
 
-- [ ] Add deps:
-  - [ ] `go.opentelemetry.io/collector/exporter/otlphttpexporter`
-  - [ ] `go.opentelemetry.io/collector/component`
-  - [ ] `go.opentelemetry.io/collector/consumer`
-  - [ ] `go.opentelemetry.io/collector/pdata`
-  - [ ] (transitive deps will be enormous — that's expected, do not try to prune)
-- [ ] `internal/pipeline/exporter.go`:
-  - [ ] `BuildExporter(cfg ExporterConfig, stats *stats.Aggregator) (exporter.Metrics, error)`
-  - [ ] Configure: endpoint, headers map (`Authorization: Bearer <token>`, `X-Axiom-Dataset: <dataset>`), `compression: gzip`, retry config with sane defaults
-  - [ ] **⚠ Header names are my best guess — implementer must confirm against current Axiom OTLP docs before declaring this stage done.** Cite the docs URL in a code comment.
-  - [ ] Wrap the produced `exporter.Metrics` in a small struct that records latency + bytes via the stats aggregator (the exporter doesn't natively expose these per-call)
-- [ ] A throwaway `cmd/exporter-smoketest/main.go` that:
-  - [ ] Builds the exporter pointed at `https://httpbin.org/anything`
-  - [ ] Synthesizes a `pmetric.Metrics` with one gauge data point
-  - [ ] Calls `ConsumeMetrics`, prints success / error
-- [ ] Verify with `mitmproxy` or httpbin response inspection that:
-  - [ ] Headers are present and well-formed
-  - [ ] Body is gzipped protobuf (or JSON if you opt for that — pick protobuf, document it)
-  - [ ] Token is **not** logged anywhere
+- [x] Add deps:
+  - [x] `go.opentelemetry.io/collector/exporter/otlphttpexporter`
+  - [x] `go.opentelemetry.io/collector/component`
+  - [x] `go.opentelemetry.io/collector/consumer`
+  - [x] `go.opentelemetry.io/collector/pdata`
+  - [x] (transitive deps will be enormous — that's expected, do not try to prune)
+- [x] `internal/pipeline/exporter.go`:
+  - [x] `BuildExporter(cfg ExporterConfig, stats *stats.Aggregator) (*Exporter, error)` — wraps `exporter.Metrics` so we can expose `Start/Shutdown` plus a metered `consumer.Metrics`
+  - [x] Configure: endpoint, headers (`Authorization: Bearer <token>`, `X-Axiom-Dataset: <dataset>`), `compression: zstd` (confirmed with project owner), retry config kept at defaults; sending queue disabled so `ConsumeMetrics` blocks synchronously
+  - [x] Header names confirmed with project owner against current Axiom OTLP docs (2026-05-23)
+  - [x] Wrap the produced `exporter.Metrics` in a small struct that records latency + bytes (pre-compression protobuf size) via the stats aggregator
+- [x] A throwaway `cmd/exporter-smoketest/main.go` that:
+  - [x] Builds the exporter pointed at a local capture server by default (or `--endpoint=<url>` for real targets)
+  - [x] Synthesizes a `pmetric.Metrics` with one gauge data point
+  - [x] Calls `ConsumeMetrics`, prints captured request + stats snapshot
+- [x] Local smoketest run verified:
+  - [x] Headers are present and well-formed (`Authorization`, `X-Axiom-Dataset`, `Content-Encoding: zstd`, `Content-Type: application/x-protobuf`)
+  - [x] Body is zstd-compressed protobuf (confirmed by zstd magic bytes `28 B5 2F FD`)
+  - [x] Token does **not** appear in stdout — `MaskToken` used for any token rendering
 
 ### 🛑 HUMAN CHECKPOINT 3
 

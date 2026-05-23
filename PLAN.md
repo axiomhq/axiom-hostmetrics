@@ -33,7 +33,7 @@ axiom-hostmetrics/
 
 - All exported types/functions have doc comments.
 - No `panic` outside `main`. Errors bubble up; the TUI displays them.
-- No secrets in logs, ever. Token is masked as `axm_••••••••<last4>` in any UI or log output.
+- No secrets in logs, ever. Token is masked as `<first5>••••<last4>` (e.g. `xaat-••••1234`) in any UI or log output — the prefix identifies the token type and is useful to show.
 - `gofmt` + `go vet` clean before each checkpoint.
 - Tests live next to code (`foo_test.go`), pure-data packages (`stats`, `config`) target meaningful coverage; pipeline/tui packages get smoke tests only.
 
@@ -72,27 +72,27 @@ The wizard is a self-contained Bubble Tea program. Build it standalone first; it
 ```toml
 version = 1
 dataset = "my-dataset"
-endpoint = "https://api.axiom.co"
-token = "axm_..."
+endpoint = "https://us-east-1.aws.edge.axiom.co"
+token = "xaat-..."
 interval = "10s"   # default scrape interval
 ```
 
-- [ ] Define `Config` struct with TOML tags and a `Version int` field
-- [ ] `Load() (*Config, error)`: reads from `$XDG_CONFIG_HOME/axiom-hostmetrics/config.toml`; returns a sentinel `ErrNoConfig` if the file is absent (do not auto-create)
-- [ ] `Save(*Config) error`: writes atomically (write to `.tmp`, `rename`), file mode `0600`, dir mode `0700`
-- [ ] Env-var overrides applied after load: `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_ENDPOINT`
-- [ ] `Validate()` method: non-empty token, dataset matches `^[a-zA-Z0-9_-]+$`, endpoint parses as `https://` URL, interval parses via `time.ParseDuration` and is between 1s and 60s
-- [ ] Tests: round-trip save/load, env override precedence, validation cases (table-driven)
+- [x] Define `Config` struct with TOML tags and a `Version int` field
+- [x] `Load() (*Config, error)`: reads from `$XDG_CONFIG_HOME/axiom-hostmetrics/config.toml`; returns a sentinel `ErrNoConfig` if the file is absent (do not auto-create)
+- [x] `Save(*Config) error`: writes atomically (write to `.tmp`, `rename`), file mode `0600`, dir mode `0700`
+- [x] Env-var overrides applied after load: `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_ENDPOINT`
+- [x] `Validate()` method: token matches `^xaat-.+$`, dataset matches `^[a-zA-Z0-9_-]+$`, endpoint parses as `https://` URL, interval parses via `time.ParseDuration` and is between 1s and 60s
+- [x] Tests: round-trip save/load, env override precedence, validation cases (table-driven)
 
 ### Wizard (`internal/config/wizard.go`)
 
 A `tea.Model` with three text inputs (dataset, token, endpoint) and a confirm step. Token input uses `EchoMode = EchoPassword`.
 
-- [ ] Three `textinput.Model` from `bubbles/textinput`
-- [ ] Tab / Shift-Tab cycles fields; Enter advances; Esc/`q` cancels with a "config required" exit
-- [ ] On confirm: run `Validate()`, show inline error if it fails, otherwise return the populated `Config` via a custom `tea.Msg`
-- [ ] A `Run(initial *Config) (*Config, error)` helper that wraps `tea.NewProgram` for use both standalone and embedded
-- [ ] Standalone entry point: `cmd/axiom-hostmetrics/main.go` temporarily wired to run the wizard and print the resulting config — this is throwaway, replaced in Stage 6
+- [x] Three `textinput.Model` from `bubbles/textinput`
+- [x] Tab / Shift-Tab cycles fields; Enter advances; Esc/`q` cancels with a "config required" exit
+- [x] On confirm: run `Validate()`, show inline error if it fails, otherwise return the populated `Config` via a custom `tea.Msg`
+- [x] A `Run(initial *Config) (*Config, error)` helper that wraps `tea.NewProgram` for use both standalone and embedded
+- [x] Standalone entry point: `cmd/axiom-hostmetrics/main.go` temporarily wired to run the wizard and print the resulting config — this is throwaway, replaced in Stage 6
 
 ### 🛑 HUMAN CHECKPOINT 1
 
@@ -233,8 +233,8 @@ Now we assemble the actual interface.
 │  ___      _                  _____ _   _ ___                │
 │ |   _ \\ /_/ ... ASCII banner here ...                       │
 │                                                             │
-│ Dataset: my-dataset    Endpoint: api.axiom.co               │
-│ Token:   axm_••••1234  Interval: 10s   [PAUSED?]            │
+│ Dataset: my-dataset    Endpoint: us-east-1.aws.edge.axiom.co│
+│ Token:   xaat-••••1234 Interval: 10s   [PAUSED?]            │
 ├─────────────────────────────────────────────────────────────┤
 │ Points/sec (last 2m)                                        │
 │  ▁▂▃▅▆▇█▇▆▅▃▂▁▂▃▅...  current: 42.0/s  total: 12,840       │

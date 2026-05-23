@@ -27,7 +27,7 @@ func TestNewWizardModel_PresetEndpointSelected(t *testing.T) {
 		Version:  CurrentVersion,
 		Endpoint: "https://eu-central-1.aws.edge.axiom.co",
 	}
-	m := newWizardModel(initial)
+	m := NewWizard(initial)
 	if m.endpointIdx != 1 {
 		t.Errorf("endpointIdx = %d, want 1", m.endpointIdx)
 	}
@@ -41,7 +41,7 @@ func TestNewWizardModel_CustomEndpointPrefilled(t *testing.T) {
 		Version:  CurrentVersion,
 		Endpoint: "https://my.custom.example.com",
 	}
-	m := newWizardModel(initial)
+	m := NewWizard(initial)
 	if m.endpointIdx != customEndpointIdx {
 		t.Errorf("endpointIdx = %d, want %d", m.endpointIdx, customEndpointIdx)
 	}
@@ -54,7 +54,7 @@ func TestNewWizardModel_CustomEndpointPrefilled(t *testing.T) {
 }
 
 func TestNewWizardModel_NilInitialUsesDefaults(t *testing.T) {
-	m := newWizardModel(nil)
+	m := NewWizard(nil)
 	if m.endpointIdx != 0 {
 		t.Errorf("endpointIdx = %d, want 0 (US East default)", m.endpointIdx)
 	}
@@ -64,7 +64,7 @@ func TestNewWizardModel_NilInitialUsesDefaults(t *testing.T) {
 }
 
 func TestWizardModel_BuildConfig_UsesSelectedEndpoint(t *testing.T) {
-	m := newWizardModel(&Config{
+	m := NewWizard(&Config{
 		Dataset:  "ds",
 		Token:    "xaat-test1234",
 		Endpoint: "https://eu-central-1.aws.edge.axiom.co",
@@ -76,7 +76,7 @@ func TestWizardModel_BuildConfig_UsesSelectedEndpoint(t *testing.T) {
 }
 
 func TestWizardModel_BuildConfig_UsesCustomEndpoint(t *testing.T) {
-	m := newWizardModel(&Config{
+	m := NewWizard(&Config{
 		Dataset:  "ds",
 		Token:    "xaat-test1234",
 		Endpoint: "https://my.example.com",
@@ -88,7 +88,7 @@ func TestWizardModel_BuildConfig_UsesCustomEndpoint(t *testing.T) {
 }
 
 func TestWizardModel_SetEndpointIdx_TogglesCustomFocus(t *testing.T) {
-	m := newWizardModel(nil)
+	m := NewWizard(nil)
 	m.setFocus(fieldEndpoint)
 
 	m.setEndpointIdx(customEndpointIdx)

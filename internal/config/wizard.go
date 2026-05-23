@@ -13,6 +13,15 @@ import (
 // ErrWizardCanceled is returned by Run when the user aborted the wizard.
 var ErrWizardCanceled = errors.New("config: wizard canceled")
 
+// WizardDoneMsg is emitted when the user confirms a valid configuration.
+// Embedders must watch for this in their outer Update handler.
+type WizardDoneMsg struct{ Config *Config }
+
+// WizardCanceledMsg is emitted when the user aborts (Esc / Ctrl+C / `q`
+// on the confirm step). Embedders decide whether to quit, prompt, or
+// fall back to a previous config.
+type WizardCanceledMsg struct{}
+
 const (
 	fieldDataset  = 0
 	fieldToken    = 1
@@ -22,11 +31,8 @@ const (
 )
 
 type endpointOpt struct {
-	// label is what we render in the radio list.
 	label string
-	// url is the resolved endpoint when this option is selected. Empty for
-	// the "Custom" option, in which case endpointCustom carries the value.
-	url string
+	url   string
 }
 
 // endpointOptions is the fixed list of selectable endpoints in the wizard.
@@ -40,14 +46,12 @@ var endpointOptions = []endpointOpt{
 
 const customEndpointIdx = 2
 
-// wizardDoneMsg is sent internally when validation succeeds and the wizard
-// should exit with a populated config.
-type wizardDoneMsg struct{ cfg *Config }
-
-// wizardModel is a self-contained Bubble Tea model that walks the user
-// through providing dataset, token, and endpoint, with a final confirm step.
-// It owns no IO — the caller decides whether to persist the result.
-type wizardModel struct {
+// WizardModel walks the user through providing dataset, token, and endpoint,
+// with a final confirm step. It owns no IO — the caller decides whether to
+// persist the result. The model never returns tea.Quit so it composes
+// safely inside a larger program; it emits WizardDoneMsg or
+// WizardCanceledMsg instead.
+type WizardModel struct {
 	dataset        textinput.Model
 	token          textinput.Model
 	endpointIdx    int
@@ -56,14 +60,13 @@ type wizardModel struct {
 	focus    int
 	interval string // preserved from initial; not edited in the wizard
 	err      string
-	done     *Config
-	canceled bool
 
 	width, height int
 }
 
-// newWizardModel builds a wizard pre-filled from initial (if non-nil).
-func newWizardModel(initial *Config) wizardModel {
+// NewWizard builds a wizard pre-filled from initial. Pass nil for an
+// empty-state wizard.
+func NewWizard(initial *Config) WizardModel {
 	if initial == nil {
 		initial = Default()
 	}
@@ -93,7 +96,7 @@ func newWizardModel(initial *Config) wizardModel {
 		custom.SetValue(initial.Endpoint)
 	}
 
-	return wizardModel{
+	return WizardModel{
 		dataset:        ds,
 		token:          tok,
 		endpointIdx:    epIdx,
@@ -118,33 +121,28 @@ func endpointIdxFor(url string) int {
 }
 
 // Init satisfies tea.Model.
-func (m wizardModel) Init() tea.Cmd {
+func (m WizardModel) Init() tea.Cmd {
 	return textinput.Blink
 }
 
-// Update satisfies tea.Model.
-func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+// Update advances the wizard. When the user confirms a valid config it
+// returns a WizardDoneMsg cmd; when the user aborts, a WizardCanceledMsg.
+// It never returns tea.Quit — composability with outer models is the whole
+// reason this is a sub-model.
+func (m WizardModel) Update(msg tea.Msg) (WizardModel, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		return m, nil
 
-	case wizardDoneMsg:
-		m.done = msg.cfg
-		return m, tea.Quit
-
 	case tea.KeyMsg:
 		switch msg.String() {
 		case "ctrl+c", "esc":
-			m.canceled = true
-			return m, tea.Quit
+			return m, emitCanceled
 
 		case "q":
-			// On the confirm step no input is focused, so `q` quits.
-			// While editing a field, `q` is a normal character.
 			if m.focus == fieldConfirm {
-				m.canceled = true
-				return m, tea.Quit
+				return m, emitCanceled
 			}
 
 		case "tab":
@@ -162,7 +160,7 @@ func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.err = err.Error()
 					return m, nil
 				}
-				return m, func() tea.Msg { return wizardDoneMsg{cfg: cfg} }
+				return m, emitDone(cfg)
 			}
 			m.setFocus(m.focus + 1)
 			return m, nil
@@ -181,7 +179,6 @@ func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 
-	// Forward everything else to whatever input owns the current focus.
 	var cmd tea.Cmd
 	switch m.focus {
 	case fieldDataset:
@@ -196,7 +193,13 @@ func (m wizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *wizardModel) setFocus(idx int) {
+func emitDone(cfg *Config) tea.Cmd {
+	return func() tea.Msg { return WizardDoneMsg{Config: cfg} }
+}
+
+func emitCanceled() tea.Msg { return WizardCanceledMsg{} }
+
+func (m *WizardModel) setFocus(idx int) {
 	m.err = ""
 	m.dataset.Blur()
 	m.token.Blur()
@@ -214,7 +217,7 @@ func (m *wizardModel) setFocus(idx int) {
 	}
 }
 
-func (m *wizardModel) setEndpointIdx(idx int) {
+func (m *WizardModel) setEndpointIdx(idx int) {
 	m.endpointIdx = idx
 	if idx == customEndpointIdx {
 		m.endpointCustom.Focus()
@@ -224,14 +227,14 @@ func (m *wizardModel) setEndpointIdx(idx int) {
 }
 
 // endpointValue returns the resolved endpoint based on the current selection.
-func (m wizardModel) endpointValue() string {
+func (m WizardModel) endpointValue() string {
 	if m.endpointIdx == customEndpointIdx {
 		return strings.TrimSpace(m.endpointCustom.Value())
 	}
 	return endpointOptions[m.endpointIdx].url
 }
 
-func (m wizardModel) buildConfig() *Config {
+func (m WizardModel) buildConfig() *Config {
 	return &Config{
 		Version:  CurrentVersion,
 		Dataset:  strings.TrimSpace(m.dataset.Value()),
@@ -263,7 +266,7 @@ var (
 )
 
 // View satisfies tea.Model.
-func (m wizardModel) View() string {
+func (m WizardModel) View() string {
 	var b strings.Builder
 
 	b.WriteString(titleStyle.Render("axiom-hostmetrics · first-run setup"))
@@ -347,22 +350,49 @@ func nonEmpty(s, fallback string) string {
 	return s
 }
 
-// Run starts the wizard as its own Bubble Tea program. It returns the
-// populated Config or ErrWizardCanceled if the user aborted.
+// wizardProgram wraps WizardModel with the bits Run needs to translate
+// Done/Canceled messages into tea.Quit. Embedders never use this — they
+// embed WizardModel directly.
+type wizardProgram struct {
+	inner    WizardModel
+	result   *Config
+	canceled bool
+}
+
+func (p wizardProgram) Init() tea.Cmd { return p.inner.Init() }
+
+func (p wizardProgram) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch m := msg.(type) {
+	case WizardDoneMsg:
+		p.result = m.Config
+		return p, tea.Quit
+	case WizardCanceledMsg:
+		p.canceled = true
+		return p, tea.Quit
+	}
+	var cmd tea.Cmd
+	p.inner, cmd = p.inner.Update(msg)
+	return p, cmd
+}
+
+func (p wizardProgram) View() string { return p.inner.View() }
+
+// Run starts the wizard as its own Bubble Tea program. Returns the user's
+// chosen config, or ErrWizardCanceled if they aborted.
 func Run(initial *Config) (*Config, error) {
-	fm, err := tea.NewProgram(newWizardModel(initial)).Run()
+	fm, err := tea.NewProgram(wizardProgram{inner: NewWizard(initial)}).Run()
 	if err != nil {
 		return nil, fmt.Errorf("config: wizard: %w", err)
 	}
-	w, ok := fm.(wizardModel)
+	final, ok := fm.(wizardProgram)
 	if !ok {
 		return nil, errors.New("config: wizard returned unexpected model")
 	}
-	if w.canceled {
+	if final.canceled {
 		return nil, ErrWizardCanceled
 	}
-	if w.done == nil {
+	if final.result == nil {
 		return nil, errors.New("config: wizard returned no config")
 	}
-	return w.done, nil
+	return final.result, nil
 }

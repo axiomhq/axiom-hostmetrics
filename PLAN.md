@@ -251,26 +251,25 @@ Now we assemble the actual interface.
 
 ### Tasks
 
-- [ ] `internal/tui/app.go`: root model with three states — `wizardState`, `validatingState`, `dashboardState`. Transitions: no config → wizard → validate → dashboard; config exists → validate → dashboard; validation fails → message screen with `r`/`q`
-- [ ] `internal/tui/dashboard.go`:
-  - [ ] Header with ASCII banner (hand-crafted block, no external lib needed — keep it short, ~3 lines)
-  - [ ] Status dot: green ● healthy, yellow ● retrying, red ● failed; uses Lipgloss color
-  - [ ] Connection/config row with masked token
-  - [ ] Sparkline for points/sec via `ntcharts`
-  - [ ] Stats panel: p50/p95, bytes, exports, errors
-  - [ ] Log pane scrolled to bottom, last N entries that fit
-  - [ ] Footer with keybind hints
-- [ ] `internal/tui/keys.go` using `bubbles/key`:
-  - [ ] `q`, `ctrl+c` → quit (triggers graceful shutdown)
-  - [ ] `p` → toggle pause (calls `pipeline.SetPaused`)
-  - [ ] `j`, `down` → interval +1s (max 60s)
-  - [ ] `k`, `up` → interval −1s (min 1s)
-  - [ ] `r` → re-enter wizard (write new config, restart pipeline)
-  - [ ] `c` → clear stats counters and log buffer
-  - [ ] `?` → toggle help overlay
-- [ ] Tick: `tea.Tick(100*time.Millisecond, ...)` → reads `stats.Snapshot()` and triggers re-render. Pipeline runs independently in goroutines; the TUI only reads.
-- [ ] Help overlay: a Lipgloss-bordered box centered over the dashboard listing all keybinds
-- [ ] Resize handling: recompute layout on `tea.WindowSizeMsg`, test at 80×24 and at large terminal sizes
+- [x] `internal/tui/app.go`: root `AppModel` with states `wizard`, `validating`, `validationFailed`, `dashboard`, `shuttingDown`. Transitions match the plan; `validationFailed` accepts `r` (reconfigure) and `q` (quit). Reconfigure from the dashboard sends `reconfigureReadyMsg` after the pipeline shutdown command completes so model mutation stays on the main goroutine.
+- [x] Dashboard view (rendered inline in `app.go` rather than a separate file — single-screen app, no benefit to splitting):
+  - [x] Bold title + status dot (no multi-line ASCII banner; one line is plenty for an 80-col target)
+  - [x] Status dot color via lipgloss: gray (connecting), green (healthy), orange (retrying), red (failed)
+  - [x] Dataset / endpoint / masked-token (`xaat-••••<last4>`) / interval / `[PAUSED]` flag
+  - [x] Sparkline via `ntcharts/sparkline`; current rate + total alongside
+  - [x] Stats row: p50, p95, bytes, exports, errors
+  - [x] Log pane sized to fit terminal height (clamped ≥ 5 lines)
+  - [x] Footer with keybind hints
+- [x] `internal/tui/keys.go` using `bubbles/key`:
+  - [x] `q`, `ctrl+c` → quit (`shutdownAndQuit` cmd sequences pipeline.Shutdown then tea.Quit). `q` is only active outside the wizard so it can be typed in field values.
+  - [x] `p` → toggle pause (calls `pipeline.SetPaused`)
+  - [x] `j`, `down` → interval +1s (max 60s); `k`, `up` → interval −1s (min 1s)
+  - [x] `r` → reconfigure (shut pipeline → wizard → save → validate → restart)
+  - [x] `c` → clear stats counters and log buffer
+  - [x] `?` → toggle help overlay
+- [x] Ticks: render at 100 ms (`renderTickMsg`) reads `stats.Snapshot()` and redraws; rate at 1 Hz (`rateTickMsg`) calls `agg.Tick(now)` for the sparkline buffer. Both schedule themselves; pipeline goroutines are untouched.
+- [x] Help overlay: `lipgloss.Place`-centered rounded-bordered box listing keybinds.
+- [x] Resize: `tea.WindowSizeMsg` updates `width/height`, recomputes sparkline width, reflows. Renders at 80×24 in tests; verified shape via `TestDashboardView_RenderShape`.
 
 ### 🛑 HUMAN CHECKPOINT 6
 

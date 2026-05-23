@@ -1,0 +1,341 @@
+# axiom-hostmetrics: Implementation Plan
+
+A terminal UI that scrapes host metrics and ships them to Axiom via OTLP.
+
+> **For the implementer (Claude Code or human):** Work the stages in order. Tick checkboxes as you complete each task. Each stage ends with **🛑 HUMAN CHECKPOINT** — stop, do not proceed past it without the human verifying acceptance criteria. Do not skip ahead or merge stages. If a task is ambiguous, ask before guessing.
+
+---
+
+## Project context
+
+- **Language:** Go (1.22+)
+- **Scope:** single-host, interactive-only, metrics only (no logs/traces)
+- **Telemetry source:** `hostmetricsreceiver` from `opentelemetry-collector-contrib`, imported as a library — not a separate collector binary
+- **Telemetry sink:** `otlphttpexporter` pointed at an Axiom edge endpoint
+- **UI:** Bubble Tea + Lipgloss + Bubbles, `ntcharts` for sparklines
+- **Binary size:** large (~40–60 MB) is acceptable; prefer consistency with upstream behavior over slimming down
+
+## Target package layout
+
+```
+axiom-hostmetrics/
+├── cmd/axiom-hostmetrics/main.go
+├── internal/
+│   ├── config/        # load/save TOML, first-run wizard
+│   ├── pipeline/      # receiver → tap → exporter
+│   ├── stats/         # counters, ring buffer, latency histogram
+│   ├── tui/           # Bubble Tea models, views, keybinds
+│   └── logging/       # persistent log file
+└── go.mod
+```
+
+## Conventions
+
+- All exported types/functions have doc comments.
+- No `panic` outside `main`. Errors bubble up; the TUI displays them.
+- No secrets in logs, ever. Token is masked as `axm_••••••••<last4>` in any UI or log output.
+- `gofmt` + `go vet` clean before each checkpoint.
+- Tests live next to code (`foo_test.go`), pure-data packages (`stats`, `config`) target meaningful coverage; pipeline/tui packages get smoke tests only.
+
+---
+
+## Stage 0 — Pre-flight
+
+- [ ] `go mod init github.com/axiomhq/axiom-hostmetrics`
+- [ ] Add `.gitignore` (binaries, `*.log`, local config files, `dist/`)
+- [ ] Add a minimal `README.md` placeholder — full docs come later
+- [ ] Confirm Go version with `go version` ≥ 1.22
+- [ ] Pin and add core dependencies, latest stable at time of writing:
+  - [ ] `github.com/charmbracelet/bubbletea`
+  - [ ] `github.com/charmbracelet/lipgloss`
+  - [ ] `github.com/charmbracelet/bubbles`
+  - [ ] `github.com/NimbleMarkets/ntcharts`
+  - [ ] `github.com/BurntSushi/toml`
+  - [ ] `github.com/adrg/xdg`
+- [ ] **Do not** add collector or OTel deps yet — they come in Stage 3 to keep the dep graph debuggable
+
+### 🛑 HUMAN CHECKPOINT 0
+
+Human verifies:
+- `go build ./...` succeeds on an empty `main.go`
+- Module path is what they want
+- `.gitignore` looks right
+
+---
+
+## Stage 1 — Config & first-run wizard
+
+The wizard is a self-contained Bubble Tea program. Build it standalone first; it gets composed into the main app in Stage 6.
+
+### Config schema (`internal/config/config.go`)
+
+```toml
+version = 1
+dataset = "my-dataset"
+endpoint = "https://api.axiom.co"
+token = "axm_..."
+interval = "10s"   # default scrape interval
+```
+
+- [ ] Define `Config` struct with TOML tags and a `Version int` field
+- [ ] `Load() (*Config, error)`: reads from `$XDG_CONFIG_HOME/axiom-hostmetrics/config.toml`; returns a sentinel `ErrNoConfig` if the file is absent (do not auto-create)
+- [ ] `Save(*Config) error`: writes atomically (write to `.tmp`, `rename`), file mode `0600`, dir mode `0700`
+- [ ] Env-var overrides applied after load: `AXIOM_TOKEN`, `AXIOM_DATASET`, `AXIOM_ENDPOINT`
+- [ ] `Validate()` method: non-empty token, dataset matches `^[a-zA-Z0-9_-]+$`, endpoint parses as `https://` URL, interval parses via `time.ParseDuration` and is between 1s and 60s
+- [ ] Tests: round-trip save/load, env override precedence, validation cases (table-driven)
+
+### Wizard (`internal/config/wizard.go`)
+
+A `tea.Model` with three text inputs (dataset, token, endpoint) and a confirm step. Token input uses `EchoMode = EchoPassword`.
+
+- [ ] Three `textinput.Model` from `bubbles/textinput`
+- [ ] Tab / Shift-Tab cycles fields; Enter advances; Esc/`q` cancels with a "config required" exit
+- [ ] On confirm: run `Validate()`, show inline error if it fails, otherwise return the populated `Config` via a custom `tea.Msg`
+- [ ] A `Run(initial *Config) (*Config, error)` helper that wraps `tea.NewProgram` for use both standalone and embedded
+- [ ] Standalone entry point: `cmd/axiom-hostmetrics/main.go` temporarily wired to run the wizard and print the resulting config — this is throwaway, replaced in Stage 6
+
+### 🛑 HUMAN CHECKPOINT 1
+
+Human verifies:
+- `go run ./cmd/axiom-hostmetrics` launches the wizard
+- Token field is masked
+- Invalid input shows an error, valid input writes `config.toml` with mode `0600`
+- `cat ~/.config/axiom-hostmetrics/config.toml` shows expected content
+- Re-running the binary still launches the wizard (Stage 6 will add the "skip if exists" logic)
+- `go test ./internal/config/...` passes
+
+---
+
+## Stage 2 — Stats package
+
+Pure data. No goroutines used by callers — callers own concurrency; the package provides a `sync.Mutex`-protected aggregator. No dependency on Bubble Tea or anything pipeline-related.
+
+- [ ] `Aggregator` struct holding:
+  - [ ] `pointsScraped uint64`, `pointsSent uint64`, `bytesSent uint64`, `exports uint64`, `errors uint64`, `retries uint64`
+  - [ ] `latencies` — a fixed-size circular buffer of recent export durations (size 1024) for p50/p95
+  - [ ] `pointsPerSec` — circular buffer of (timestamp, count) for sparkline (size 120 → 2 min at 1Hz tick)
+  - [ ] `logBuf` — ring buffer of last 200 `LogEntry{Level, Time, Msg}`
+  - [ ] `state` — enum: `Connecting | Healthy | Retrying | Failed`
+  - [ ] `lastError string`, `lastExport time.Time`
+- [ ] Methods: `RecordScrape(points int)`, `RecordExport(bytes int, dur time.Duration, err error)`, `RecordRetry()`, `Log(level, msg)`, `SetState(state, errMsg)`
+- [ ] `Snapshot() Snapshot` — returns an immutable, fully-copied view. The TUI calls this each tick; **no shared slice references** in the returned struct
+- [ ] `Snapshot` exposes derived values: `P50()`, `P95()`, `PointsPerSecSeries() []float64`
+- [ ] Tests:
+  - [ ] Concurrent `RecordExport` from multiple goroutines, snapshot consistency
+  - [ ] Ring buffer wraparound for both log and points-per-sec
+  - [ ] Percentile correctness with known inputs
+
+### 🛑 HUMAN CHECKPOINT 2
+
+Human verifies:
+- `go test -race ./internal/stats/...` passes
+- Coverage on `stats` package is meaningful (eyeball, not a hard number)
+
+---
+
+## Stage 3 — Exporter (against httpbin first)
+
+We wire the OTLP exporter before the receiver so we can drive it with synthetic data and confirm the wire format / auth / headers work in isolation. **No Axiom yet** — point at `https://httpbin.org/anything` or a local `nc`/`mitmproxy` to inspect the POST.
+
+- [ ] Add deps:
+  - [ ] `go.opentelemetry.io/collector/exporter/otlphttpexporter`
+  - [ ] `go.opentelemetry.io/collector/component`
+  - [ ] `go.opentelemetry.io/collector/consumer`
+  - [ ] `go.opentelemetry.io/collector/pdata`
+  - [ ] (transitive deps will be enormous — that's expected, do not try to prune)
+- [ ] `internal/pipeline/exporter.go`:
+  - [ ] `BuildExporter(cfg ExporterConfig, stats *stats.Aggregator) (exporter.Metrics, error)`
+  - [ ] Configure: endpoint, headers map (`Authorization: Bearer <token>`, `X-Axiom-Dataset: <dataset>`), `compression: gzip`, retry config with sane defaults
+  - [ ] **⚠ Header names are my best guess — implementer must confirm against current Axiom OTLP docs before declaring this stage done.** Cite the docs URL in a code comment.
+  - [ ] Wrap the produced `exporter.Metrics` in a small struct that records latency + bytes via the stats aggregator (the exporter doesn't natively expose these per-call)
+- [ ] A throwaway `cmd/exporter-smoketest/main.go` that:
+  - [ ] Builds the exporter pointed at `https://httpbin.org/anything`
+  - [ ] Synthesizes a `pmetric.Metrics` with one gauge data point
+  - [ ] Calls `ConsumeMetrics`, prints success / error
+- [ ] Verify with `mitmproxy` or httpbin response inspection that:
+  - [ ] Headers are present and well-formed
+  - [ ] Body is gzipped protobuf (or JSON if you opt for that — pick protobuf, document it)
+  - [ ] Token is **not** logged anywhere
+
+### 🛑 HUMAN CHECKPOINT 3
+
+Human verifies:
+- Smoketest binary posts a valid OTLP payload to httpbin
+- Headers look correct (`Authorization`, `X-Axiom-Dataset` or the documented equivalent)
+- Token is masked everywhere it appears in logs
+- **Then** human swaps in their real Axiom endpoint and confirms a single test point appears in the Axiom UI for the named dataset
+- Delete `cmd/exporter-smoketest/` once verified (or move it under `examples/`)
+
+---
+
+## Stage 4 — Scraper & tap
+
+- [ ] Add deps:
+  - [ ] `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/hostmetricsreceiver`
+  - [ ] `go.opentelemetry.io/collector/receiver`
+  - [ ] (resourcedetection processor is optional Stage 7 polish — skip for now)
+- [ ] `internal/pipeline/tap.go`:
+  - [ ] Type `Tap` implementing `consumer.Metrics`
+  - [ ] `ConsumeMetrics(ctx, md pmetric.Metrics)`:
+    - [ ] Count data points across all metrics (walk ResourceMetrics → ScopeMetrics → Metrics → data points)
+    - [ ] Call `stats.RecordScrape(n)`
+    - [ ] Forward to the wrapped downstream consumer
+- [ ] `internal/pipeline/scraper.go`:
+  - [ ] `BuildScraper(interval time.Duration, downstream consumer.Metrics, telSettings component.TelemetrySettings) (receiver.Metrics, error)`
+  - [ ] Configure all hostmetrics scrapers: `cpu, load, memory, disk, filesystem, network, paging, processes, process, system` (process scraper enabled per project decision)
+  - [ ] `collection_interval` set from the passed interval
+  - [ ] `Start(ctx, host)` / `Shutdown(ctx)` exposed for the supervisor
+- [ ] `internal/pipeline/pipeline.go`:
+  - [ ] `Pipeline` struct owning scraper + tap + exporter
+  - [ ] `Start(ctx)`, `Shutdown(ctx)` — shutdown order: scraper first, drain, then exporter
+  - [ ] `SetInterval(d time.Duration) error` — stop the receiver, rebuild with new interval, start again. Brief data gap is acceptable. Document this behavior in code comments.
+- [ ] Smoke test: a tiny `cmd/pipeline-smoketest/main.go` that runs scraper → tap → exporter pointed at Axiom for 30 seconds, then shuts down. Verify data lands in Axiom and the stats counters are non-zero (print snapshot before exit).
+
+### 🛑 HUMAN CHECKPOINT 4
+
+Human verifies:
+- 30 seconds of host metrics arrive in Axiom (CPU, memory, network, etc. all present)
+- `host.name` and other resource attributes are populated (if missing, note as TODO for Stage 7 — don't fix here)
+- Stats snapshot shows non-zero `pointsScraped`, `pointsSent`, `bytesSent`, and a non-empty latency series
+- Clean shutdown leaves no goroutines hanging (`go test -run TestPipelineShutdown -race` if you add one, otherwise eyeball)
+- Delete the smoketest binary after verification
+
+---
+
+## Stage 5 — Startup validation ping
+
+- [ ] In `pipeline.Validate(ctx, cfg) error`:
+  - [ ] Build a one-shot OTLP request with an empty `pmetric.Metrics` (zero resource metrics)
+  - [ ] Send via the exporter, observe response
+  - [ ] Return nil on success, wrap error with endpoint/dataset context on failure
+- [ ] Per project decision, accept that an empty payload may be rejected — if Axiom returns an error, surface it and let the human decide whether to fix in a follow-up. Do not silently downgrade to a 1-point payload.
+- [ ] Validation runs before the dashboard starts; failure shows the error and offers `r` to reconfigure or `q` to quit.
+
+### 🛑 HUMAN CHECKPOINT 5
+
+Human verifies:
+- Validation runs at startup with a correct config and succeeds (or fails loudly with a clear message)
+- Bad token → clear auth error
+- Bad dataset → clear dataset error
+- Unreachable endpoint → clear network error
+- If empty payload turns out to be rejected by Axiom, **stop and confirm with human** whether to fall back to a 1-point synthetic gauge, per project ground rule.
+
+---
+
+## Stage 6 — TUI dashboard
+
+Now we assemble the actual interface.
+
+### Layout (at 80×24 minimum, scale up gracefully)
+
+```
+┌─ AXIOM-HOSTMETRICS ─────────────────────────────────── ● connected ─┐
+│  ___      _                  _____ _   _ ___                │
+│ |   _ \\ /_/ ... ASCII banner here ...                       │
+│                                                             │
+│ Dataset: my-dataset    Endpoint: api.axiom.co               │
+│ Token:   axm_••••1234  Interval: 10s   [PAUSED?]            │
+├─────────────────────────────────────────────────────────────┤
+│ Points/sec (last 2m)                                        │
+│  ▁▂▃▅▆▇█▇▆▅▃▂▁▂▃▅...  current: 42.0/s  total: 12,840       │
+│                                                             │
+│ Export latency  p50: 38ms   p95: 124ms                      │
+│ Bytes sent:     1.4 MB      Exports: 128   Errors: 0        │
+├─────────────────────────────────────────────────────────────┤
+│ Log (last 6)                                                │
+│  10:42:01 INFO  scrape ok (42 points)                       │
+│  10:42:11 INFO  export ok (1.2KB, 38ms)                     │
+│  ...                                                        │
+├─────────────────────────────────────────────────────────────┤
+│  q quit │ p pause │ j/k rate │ r reconfigure │ ? help       │
+└─────────────────────────────────────────────────────────────┘
+```
+
+### Tasks
+
+- [ ] `internal/tui/app.go`: root model with three states — `wizardState`, `validatingState`, `dashboardState`. Transitions: no config → wizard → validate → dashboard; config exists → validate → dashboard; validation fails → message screen with `r`/`q`
+- [ ] `internal/tui/dashboard.go`:
+  - [ ] Header with ASCII banner (hand-crafted block, no external lib needed — keep it short, ~3 lines)
+  - [ ] Status dot: green ● healthy, yellow ● retrying, red ● failed; uses Lipgloss color
+  - [ ] Connection/config row with masked token
+  - [ ] Sparkline for points/sec via `ntcharts`
+  - [ ] Stats panel: p50/p95, bytes, exports, errors
+  - [ ] Log pane scrolled to bottom, last N entries that fit
+  - [ ] Footer with keybind hints
+- [ ] `internal/tui/keys.go` using `bubbles/key`:
+  - [ ] `q`, `ctrl+c` → quit (triggers graceful shutdown)
+  - [ ] `p` → toggle pause (calls `pipeline.SetPaused`)
+  - [ ] `j`, `down` → interval +1s (max 60s)
+  - [ ] `k`, `up` → interval −1s (min 1s)
+  - [ ] `r` → re-enter wizard (write new config, restart pipeline)
+  - [ ] `c` → clear stats counters and log buffer
+  - [ ] `?` → toggle help overlay
+- [ ] Tick: `tea.Tick(100*time.Millisecond, ...)` → reads `stats.Snapshot()` and triggers re-render. Pipeline runs independently in goroutines; the TUI only reads.
+- [ ] Help overlay: a Lipgloss-bordered box centered over the dashboard listing all keybinds
+- [ ] Resize handling: recompute layout on `tea.WindowSizeMsg`, test at 80×24 and at large terminal sizes
+
+### 🛑 HUMAN CHECKPOINT 6
+
+Human verifies:
+- End-to-end run from a clean machine (no config file) walks through wizard, validation, dashboard
+- All keybinds work
+- Sparkline animates
+- Pausing actually stops exports (verify in Axiom)
+- Rate changes take effect (visible as cadence change in points/sec sparkline)
+- Resize works without garbling
+- `Ctrl+C` and `q` both exit cleanly
+
+---
+
+## Stage 7 — Polish & robustness
+
+- [ ] `internal/logging/logging.go`:
+  - [ ] Persistent log file at `$XDG_STATE_HOME/axiom-hostmetrics/log`
+  - [ ] Rotate at 5 MB, keep last 3 files
+  - [ ] All `stats.Log(...)` calls also write here
+  - [ ] **Never** log the token, even masked, in this file
+- [ ] Graceful shutdown:
+  - [ ] On quit, show a "flushing..." screen
+  - [ ] Call `pipeline.Shutdown(ctx)` with a 5s timeout
+  - [ ] Print final summary (exports, errors) to stderr on exit
+- [ ] `--reconfigure` CLI flag forces the wizard even if config exists
+- [ ] Self-metrics footer (optional, nice-to-have): RSS and CPU of the tui process itself via `runtime.MemStats`
+- [ ] Connection retry indicator: when exports fail repeatedly, state goes to `Retrying` and the dot turns yellow; after N consecutive failures, `Failed` and red
+- [ ] Final `README.md`:
+  - [ ] What it does, screenshot/asciinema
+  - [ ] Install / build instructions
+  - [ ] Config file location and schema
+  - [ ] Env vars
+  - [ ] Keybinds table
+  - [ ] Known limitations (interval change causes a brief gap; empty validation ping behavior)
+
+### 🛑 HUMAN CHECKPOINT 7 (final)
+
+Human verifies:
+- Log file exists, rotates, doesn't contain the token
+- `--reconfigure` flag works
+- Repeated failures show the right state transitions
+- README is accurate
+- Binary runs on the human's actual target machine (not just dev box)
+- `go build -trimpath -ldflags='-s -w' ./cmd/axiom-hostmetrics` produces a working release binary
+
+---
+
+## Non-goals (do not implement)
+
+- Multi-host coordination
+- Headless / daemon mode
+- Logs or traces export (metrics only)
+- Dry-run / stdout sink (project decision: send to Axiom directly)
+- Numeric preset keys (`1`–`9` for interval)
+- Web UI, gRPC API, or any remote control surface
+- Custom scraper subsets or per-scraper toggles in v1 (all default scrapers on)
+
+## Open items to surface to the human, not to guess at
+
+- Exact Axiom OTLP header names (verify against current docs in Stage 3)
+- Whether truly-empty validation payloads are accepted by Axiom (decide in Stage 5)
+
+## Definition of done
+
+All seven checkpoints passed, README written, release binary builds, and a 10-minute soak run shows steady metric flow into Axiom with zero error count and no goroutine leaks on shutdown.

@@ -1,0 +1,23 @@
+# Binaries
+/axiom-hostmetrics
+/cmd/*/axiom-hostmetrics
+/cmd/exporter-smoketest/exporter-smoketest
+/cmd/pipeline-smoketest/pipeline-smoketest
+*.exe
+*.test
+*.out
+
+# Logs
+*.log
+
+# Local config files (token!)
+/config.toml
+/.env
+
+# Release artifacts
+/dist/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

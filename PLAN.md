@@ -41,18 +41,18 @@ axiom-hostmetrics/
 
 ## Stage 0 — Pre-flight
 
-- [ ] `go mod init github.com/axiomhq/axiom-hostmetrics`
-- [ ] Add `.gitignore` (binaries, `*.log`, local config files, `dist/`)
-- [ ] Add a minimal `README.md` placeholder — full docs come later
-- [ ] Confirm Go version with `go version` ≥ 1.22
-- [ ] Pin and add core dependencies, latest stable at time of writing:
-  - [ ] `github.com/charmbracelet/bubbletea`
-  - [ ] `github.com/charmbracelet/lipgloss`
-  - [ ] `github.com/charmbracelet/bubbles`
-  - [ ] `github.com/NimbleMarkets/ntcharts`
-  - [ ] `github.com/BurntSushi/toml`
-  - [ ] `github.com/adrg/xdg`
-- [ ] **Do not** add collector or OTel deps yet — they come in Stage 3 to keep the dep graph debuggable
+- [x] `go mod init github.com/axiomhq/axiom-hostmetrics`
+- [x] Add `.gitignore` (binaries, `*.log`, local config files, `dist/`)
+- [x] Add a minimal `README.md` placeholder — full docs come later
+- [x] Confirm Go version with `go version` ≥ 1.22
+- [x] Pin and add core dependencies, latest stable at time of writing:
+  - [x] `github.com/charmbracelet/bubbletea`
+  - [x] `github.com/charmbracelet/lipgloss`
+  - [x] `github.com/charmbracelet/bubbles`
+  - [x] `github.com/NimbleMarkets/ntcharts`
+  - [x] `github.com/BurntSushi/toml`
+  - [x] `github.com/adrg/xdg`
+- [x] **Do not** add collector or OTel deps yet — they come in Stage 3 to keep the dep graph debuggable
 
 ### 🛑 HUMAN CHECKPOINT 0
 

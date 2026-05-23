@@ -110,20 +110,20 @@ Human verifies:
 
 Pure data. No goroutines used by callers — callers own concurrency; the package provides a `sync.Mutex`-protected aggregator. No dependency on Bubble Tea or anything pipeline-related.
 
-- [ ] `Aggregator` struct holding:
-  - [ ] `pointsScraped uint64`, `pointsSent uint64`, `bytesSent uint64`, `exports uint64`, `errors uint64`, `retries uint64`
-  - [ ] `latencies` — a fixed-size circular buffer of recent export durations (size 1024) for p50/p95
-  - [ ] `pointsPerSec` — circular buffer of (timestamp, count) for sparkline (size 120 → 2 min at 1Hz tick)
-  - [ ] `logBuf` — ring buffer of last 200 `LogEntry{Level, Time, Msg}`
-  - [ ] `state` — enum: `Connecting | Healthy | Retrying | Failed`
-  - [ ] `lastError string`, `lastExport time.Time`
-- [ ] Methods: `RecordScrape(points int)`, `RecordExport(bytes int, dur time.Duration, err error)`, `RecordRetry()`, `Log(level, msg)`, `SetState(state, errMsg)`
-- [ ] `Snapshot() Snapshot` — returns an immutable, fully-copied view. The TUI calls this each tick; **no shared slice references** in the returned struct
-- [ ] `Snapshot` exposes derived values: `P50()`, `P95()`, `PointsPerSecSeries() []float64`
-- [ ] Tests:
-  - [ ] Concurrent `RecordExport` from multiple goroutines, snapshot consistency
-  - [ ] Ring buffer wraparound for both log and points-per-sec
-  - [ ] Percentile correctness with known inputs
+- [x] `Aggregator` struct holding:
+  - [x] `pointsScraped uint64`, `pointsSent uint64`, `bytesSent uint64`, `exports uint64`, `errors uint64`, `retries uint64`
+  - [x] `latencies` — a fixed-size circular buffer of recent export durations (size 1024) for p50/p95
+  - [x] `pointsPerSec` — circular buffer of (timestamp, count) for sparkline (size 120 → 2 min at 1Hz tick)
+  - [x] `logBuf` — ring buffer of last 200 `LogEntry{Level, Time, Msg}`
+  - [x] `state` — enum: `Connecting | Healthy | Retrying | Failed`
+  - [x] `lastError string`, `lastExport time.Time`
+- [x] Methods: `RecordScrape(points int)`, `RecordExport(points, bytes int, dur time.Duration, err error)` (added `points` to track `pointsSent`), `RecordRetry()`, `Log(level, msg)`, `SetState(state, errMsg)`; also `Tick(now)` for 1Hz rate sampling and `Reset()` for the dashboard `c` keybind
+- [x] `Snapshot() Snapshot` — returns an immutable, fully-copied view. The TUI calls this each tick; **no shared slice references** in the returned struct
+- [x] `Snapshot` exposes derived values: `P50()`, `P95()`, `PointsPerSecSeries() []float64`
+- [x] Tests:
+  - [x] Concurrent `RecordExport` from multiple goroutines, snapshot consistency
+  - [x] Ring buffer wraparound for both log and points-per-sec
+  - [x] Percentile correctness with known inputs
 
 ### 🛑 HUMAN CHECKPOINT 2
 

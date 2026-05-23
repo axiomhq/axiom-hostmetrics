@@ -170,26 +170,24 @@ Human verifies:
 
 ## Stage 4 — Scraper & tap
 
-- [ ] Add deps:
-  - [ ] `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/hostmetricsreceiver`
-  - [ ] `go.opentelemetry.io/collector/receiver`
-  - [ ] (resourcedetection processor is optional Stage 7 polish — skip for now)
-- [ ] `internal/pipeline/tap.go`:
-  - [ ] Type `Tap` implementing `consumer.Metrics`
-  - [ ] `ConsumeMetrics(ctx, md pmetric.Metrics)`:
-    - [ ] Count data points across all metrics (walk ResourceMetrics → ScopeMetrics → Metrics → data points)
-    - [ ] Call `stats.RecordScrape(n)`
-    - [ ] Forward to the wrapped downstream consumer
-- [ ] `internal/pipeline/scraper.go`:
-  - [ ] `BuildScraper(interval time.Duration, downstream consumer.Metrics, telSettings component.TelemetrySettings) (receiver.Metrics, error)`
-  - [ ] Configure all hostmetrics scrapers: `cpu, load, memory, disk, filesystem, network, paging, processes, process, system` (process scraper enabled per project decision)
-  - [ ] `collection_interval` set from the passed interval
-  - [ ] `Start(ctx, host)` / `Shutdown(ctx)` exposed for the supervisor
-- [ ] `internal/pipeline/pipeline.go`:
-  - [ ] `Pipeline` struct owning scraper + tap + exporter
-  - [ ] `Start(ctx)`, `Shutdown(ctx)` — shutdown order: scraper first, drain, then exporter
-  - [ ] `SetInterval(d time.Duration) error` — stop the receiver, rebuild with new interval, start again. Brief data gap is acceptable. Document this behavior in code comments.
-- [ ] Smoke test: a tiny `cmd/pipeline-smoketest/main.go` that runs scraper → tap → exporter pointed at Axiom for 30 seconds, then shuts down. Verify data lands in Axiom and the stats counters are non-zero (print snapshot before exit).
+- [x] Add deps:
+  - [x] `github.com/open-telemetry/opentelemetry-collector-contrib/receiver/hostmetricsreceiver`
+  - [x] `go.opentelemetry.io/collector/receiver`
+  - [x] (resourcedetection processor is optional Stage 7 polish — skip for now)
+- [x] `internal/pipeline/tap.go`:
+  - [x] Type `Tap` implementing `consumer.Metrics`
+  - [x] `ConsumeMetrics(ctx, md pmetric.Metrics)` calls `md.DataPointCount()` → `stats.RecordScrape(n)`, then forwards
+- [x] `internal/pipeline/scraper.go`:
+  - [x] `BuildScraper(interval time.Duration, downstream consumer.Metrics) (receiver.Metrics, error)` — TelemetrySettings built internally
+  - [x] Configures all hostmetrics scrapers: `cpu, load, memory, disk, filesystem, network, paging, processes, process, system` (process scraper enabled per project decision). Scraper factories live behind contrib's `internal/`, so we configure via a `confmap.Conf` and round-trip through `Config.Unmarshal` — documented in code.
+  - [x] `collection_interval` set from the passed interval
+  - [x] `Start(ctx, host)` / `Shutdown(ctx)` exposed (receiver.Metrics satisfies component.Component)
+- [x] `internal/pipeline/pipeline.go`:
+  - [x] `Pipeline` struct owning scraper + tap + exporter
+  - [x] `Start(ctx)`, `Shutdown(ctx)` — exporter first up, scraper first down
+  - [x] `SetInterval(ctx, d) error` — shut scraper, rebuild, restart. Brief data gap acknowledged in code comment.
+  - [x] Bonus: `SetPaused(ctx, paused)` for the dashboard `p` keybind in Stage 6.
+- [x] Smoke test: `cmd/pipeline-smoketest/main.go` runs scraper → tap → exporter for `--duration` (default 30s), prints stats snapshot, shuts down cleanly. `--dry-run` swaps the endpoint for a local capture server.
 
 ### 🛑 HUMAN CHECKPOINT 4
 

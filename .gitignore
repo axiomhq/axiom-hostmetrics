@@ -1,8 +1,8 @@
 # Binaries
 /axiom-hostmetrics
 /cmd/*/axiom-hostmetrics
-/cmd/exporter-smoketest/exporter-smoketest
-/cmd/pipeline-smoketest/pipeline-smoketest
+/examples/*/exporter-smoketest
+/examples/*/pipeline-smoketest
 *.exe
 *.test
 *.out

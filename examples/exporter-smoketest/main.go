@@ -3,8 +3,7 @@
 //
 // By default it spins up a local HTTP capture server so the wire format can
 // be verified offline. Pass --endpoint to target a real URL (httpbin or a
-// real Axiom endpoint). This binary is throwaway — delete or move under
-// examples/ once Stage 3 is verified.
+// real Axiom endpoint).
 package main
 
 import (

@@ -5,11 +5,30 @@ import (
 	"strings"
 )
 
-// buildVersion returns a short "<version> <commit>" string assembled from
-// runtime/debug.ReadBuildInfo. The Go toolchain embeds module version and
-// VCS metadata when building from a git checkout; `go run` and stripped
-// builds may omit one or both. Missing fields are dropped silently.
+// Set via -ldflags by goreleaser; empty for `go install`/dev builds, which
+// fall back to runtime/debug.ReadBuildInfo below.
+var (
+	release  string
+	revision string
+)
+
+// buildVersion returns a short "<version> <commit>" string. goreleaser
+// archives carry release+revision via ldflags; `go install` builds get the
+// same data from runtime/debug.ReadBuildInfo; bare `go run`/stripped builds
+// fall through to "dev" with missing fields dropped silently.
 func buildVersion() string {
+	if release != "" {
+		version := release
+		if !strings.HasPrefix(version, "v") {
+			version = "v" + version
+		}
+		parts := []string{version}
+		if revision != "" {
+			parts = append(parts, revision)
+		}
+		return strings.Join(parts, " ")
+	}
+
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "dev"

@@ -1,0 +1,120 @@
+version: 2
+
+project_name: axiom-hostmetrics
+
+builds:
+  - <<: &build_defaults
+      binary: axiom-hostmetrics
+      main: ./cmd/axiom-hostmetrics
+      env:
+        - CGO_ENABLED=0
+      tags:
+        - osusergo
+        - netgo
+        - static_build
+      flags:
+        - -buildvcs=false
+        - -buildmode=pie
+        - -installsuffix=cgo
+        - -trimpath
+      ldflags:
+        - -s -w -extldflags "-fno-PIC -static -Wl -z now -z relro"
+        - -X github.com/axiomhq/axiom-hostmetrics/internal/tui.release={{ .Version }}
+        - -X github.com/axiomhq/axiom-hostmetrics/internal/tui.revision={{ .ShortCommit }}
+      mod_timestamp: "{{ .CommitTimestamp }}"
+    id: darwin
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+  - <<: *build_defaults
+    id: linux
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+  - <<: *build_defaults
+    flags:
+      - -buildvcs=false
+      - -buildmode=exe
+      - -installsuffix=cgo
+      - -trimpath
+    id: linux-no-pie
+    goos:
+      - linux
+    goarch:
+      - arm
+      - 386
+    goarm:
+      - 6
+      - 7
+
+  - <<: *build_defaults
+    id: windows
+    goos:
+      - windows
+    goarch:
+      - amd64
+      - 386
+
+archives:
+  - <<: &archive_defaults
+      name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    id: nix
+    ids:
+      - darwin
+      - linux
+      - linux-no-pie
+    wrap_in_directory: true
+    formats:
+      - tar.gz
+    files:
+      - LICENSE
+      - README.md
+  - <<: *archive_defaults
+    id: windows
+    ids:
+      - windows
+    wrap_in_directory: false
+    formats:
+      - zip
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ .Tag }}-next"
+
+changelog:
+  use: github-native
+
+release:
+  github:
+    owner: axiomhq
+    name: axiom-hostmetrics
+  prerelease: auto
+  name_template: "Axiom Hostmetrics v{{ .Version }}"
+
+brews:
+  - name: axiom-hostmetrics
+    description: Terminal UI that ships host metrics to Axiom via OTLP
+    homepage: https://axiom.co
+    license: MIT
+    repository:
+      owner: axiomhq
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TOKEN }}"
+    commit_author:
+      name: axiom-automation
+      email: hello@axiom.co
+    skip_upload: auto
+    directory: Formula
+    install: bin.install "{{ .ProjectName }}"
+    test: assert_match "x", "x"

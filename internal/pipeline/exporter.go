@@ -5,6 +5,7 @@ package pipeline
 import (
 	"context"
 	"fmt"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/collector/component"
@@ -22,6 +23,14 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/axiomhq/axiom-hostmetrics/internal/stats"
+)
+
+// Thresholds for the connection-health state machine in meteredConsumer.
+// Tuned for default 10s scrape interval: Retrying flips after ~30s of
+// failures, Failed after ~100s.
+const (
+	retryingAfter = 3
+	failedAfter   = 10
 )
 
 // ExporterConfig captures the bits of user configuration the exporter needs.
@@ -122,13 +131,18 @@ func (e *Exporter) Consumer() consumer.Metrics {
 }
 
 // meteredConsumer wraps the underlying exporter consumer to record duration
-// and protobuf size per call. The plan flagged that the exporter doesn't
-// natively expose per-call latency/bytes — this is the smallest hook that
-// gets both. Bytes are pre-compression: close enough for an in-TUI counter
-// and avoids buffering the body twice.
+// and protobuf size per call, and to drive the connection-health state
+// machine. The plan flagged that the exporter doesn't natively expose
+// per-call latency/bytes — this is the smallest hook that gets both. Bytes
+// are pre-compression: close enough for an in-TUI counter and avoids
+// buffering the body twice.
 type meteredConsumer struct {
 	inner consumer.Metrics
 	stats *stats.Aggregator
+
+	mu          sync.Mutex
+	consecFails int
+	lastState   stats.State
 }
 
 func (m *meteredConsumer) Capabilities() consumer.Capabilities {
@@ -140,8 +154,63 @@ func (m *meteredConsumer) ConsumeMetrics(ctx context.Context, md pmetric.Metrics
 	points := md.DataPointCount()
 	bytes := (&pmetric.ProtoMarshaler{}).MetricsSize(md)
 	err := m.inner.ConsumeMetrics(ctx, md)
-	m.stats.RecordExport(points, bytes, time.Since(start), err)
+	dur := time.Since(start)
+	m.stats.RecordExport(points, bytes, dur, err)
+	if err != nil {
+		m.stats.Log(stats.LevelError, fmt.Sprintf("export failed: %v", err))
+	} else {
+		m.stats.Log(stats.LevelInfo, fmt.Sprintf(
+			"export ok (%d points, %s, %s)",
+			points, humanBytes(bytes), dur.Round(time.Millisecond),
+		))
+	}
+	m.updateHealth(err)
 	return err
+}
+
+// humanBytes renders a byte count in the smallest unit that fits.
+func humanBytes(n int) string {
+	const k = 1024
+	switch {
+	case n >= k*k*k:
+		return fmt.Sprintf("%.1fGB", float64(n)/(k*k*k))
+	case n >= k*k:
+		return fmt.Sprintf("%.1fMB", float64(n)/(k*k))
+	case n >= k:
+		return fmt.Sprintf("%.1fKB", float64(n)/k)
+	}
+	return fmt.Sprintf("%dB", n)
+}
+
+// updateHealth advances or resets the consecutive-failure counter and
+// emits SetState transitions only when the bucket changes.
+func (m *meteredConsumer) updateHealth(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var next stats.State
+	var errMsg string
+	if err == nil {
+		m.consecFails = 0
+		next = stats.StateHealthy
+	} else {
+		m.consecFails++
+		errMsg = err.Error()
+		switch {
+		case m.consecFails >= failedAfter:
+			next = stats.StateFailed
+		case m.consecFails >= retryingAfter:
+			next = stats.StateRetrying
+		default:
+			// First couple of failures don't change state — they're noise
+			// the OTLP retry logic should swallow.
+			return
+		}
+	}
+	if next == m.lastState {
+		return
+	}
+	m.lastState = next
+	m.stats.SetState(next, errMsg)
 }
 
 // NopHost is a minimal component.Host suitable for running an exporter

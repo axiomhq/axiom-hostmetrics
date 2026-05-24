@@ -34,12 +34,11 @@ const (
 
 // Messages.
 type (
-	validationDoneMsg     struct{ err error }
-	pipelineStartedMsg    struct{}
-	pipelineStartErrMsg   struct{ err error }
-	reconfigureReadyMsg   struct{}
-	renderTickMsg         time.Time
-	rateTickMsg           time.Time
+	validationDoneMsg   struct{ err error }
+	pipelineStartedMsg  struct{}
+	pipelineStartErrMsg struct{ err error }
+	renderTickMsg       time.Time
+	rateTickMsg         time.Time
 )
 
 // AppModel is the root TUI model.
@@ -66,9 +65,20 @@ type AppModel struct {
 	reconfigure bool
 }
 
-// New builds the root model. If a config file exists and loads successfully,
-// the app starts at the validation screen; otherwise the wizard runs first.
+// Options controls AppModel construction.
+type Options struct {
+	// ForceWizard starts at the wizard even if a config file is present.
+	// Backed by the --reconfigure CLI flag.
+	ForceWizard bool
+}
+
+// New builds the root model with default options.
 func New() (*AppModel, error) {
+	return NewWithOptions(Options{})
+}
+
+// NewWithOptions builds the root model.
+func NewWithOptions(opts Options) (*AppModel, error) {
 	agg := stats.New()
 
 	cfg, err := config.Load()
@@ -84,6 +94,16 @@ func New() (*AppModel, error) {
 	case err != nil:
 		return nil, err
 	}
+	if opts.ForceWizard {
+		return &AppModel{
+			state:  stateWizard,
+			cfg:    cfg,
+			agg:    agg,
+			keys:   defaultKeys(),
+			wizard: config.NewWizard(cfg),
+			spark:  sparkline.New(40, 3),
+		}, nil
+	}
 	return &AppModel{
 		state: stateValidating,
 		cfg:   cfg,
@@ -92,6 +112,14 @@ func New() (*AppModel, error) {
 		spark: sparkline.New(40, 3),
 	}, nil
 }
+
+// Agg exposes the stats aggregator so main can wire it to a persistent
+// logger before the TUI starts.
+func (m *AppModel) Agg() *stats.Aggregator { return m.agg }
+
+// FinalSnapshot returns the last snapshot the dashboard rendered. main
+// prints this to stderr after the program exits.
+func (m *AppModel) FinalSnapshot() stats.Snapshot { return m.snapshot }
 
 // Init satisfies tea.Model.
 func (m *AppModel) Init() tea.Cmd {
@@ -148,34 +176,46 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case stateDashboard:
 		return m.updateDashboard(msg)
 	}
-
-	if _, ok := msg.(reconfigureReadyMsg); ok {
-		m.pl = nil
-		m.beginWizard()
-		return m, m.wizard.Init()
-	}
 	return m, nil
 }
 
 // View satisfies tea.Model.
 func (m *AppModel) View() string {
+	var raw string
 	switch m.state {
 	case stateWizard:
-		return m.wizard.View()
+		raw = m.wizard.View()
 	case stateValidating:
-		return validatingView(m.cfg)
+		raw = validatingView(m.cfg)
 	case stateValidationFailed:
-		return validationFailedView(m.validationErr)
+		raw = validationFailedView(m.validationErr)
 	case stateDashboard:
-		view := m.dashboardView()
+		raw = m.dashboardView()
 		if m.showHelp {
-			return overlayHelp(view, m.width, m.height, m.keys)
+			raw = overlayHelp(raw, m.width, m.height, m.keys)
 		}
-		return view
 	case stateShuttingDown:
-		return "shutting down…\n"
+		raw = shuttingDownView()
+	default:
+		return ""
 	}
-	return ""
+	return m.paint(raw)
+}
+
+// paint fills the full terminal viewport with the dashboard's black
+// background and stamps `raw` on top. Without this, lines shorter than the
+// terminal width would let the terminal's own background color bleed
+// through after the last styled character on each row.
+func (m *AppModel) paint(raw string) string {
+	if m.width == 0 || m.height == 0 {
+		return raw
+	}
+	return screenStyle.Width(m.width).Height(m.height).Render(raw)
+}
+
+func shuttingDownView() string {
+	return "\n  " + titleStyle.Render("axiom-hostmetrics") + "\n\n" +
+		"  Flushing pending exports…\n"
 }
 
 // --- state-specific update handlers ---
@@ -246,7 +286,7 @@ func (m *AppModel) updateDashboard(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case renderTickMsg:
 		m.snapshot = m.agg.Snapshot()
 		m.spark.Clear()
-		m.spark.PushAll(m.snapshot.PointsPerSecSeries())
+		m.spark.PushAll(m.snapshot.LatencySeriesMs())
 		m.spark.Draw()
 		return m, renderTick()
 	case rateTickMsg:
@@ -257,21 +297,19 @@ func (m *AppModel) updateDashboard(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *AppModel) handleDashboardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// Esc closes the help overlay; otherwise it's ignored on the dashboard.
+	if m.showHelp && msg.String() == "esc" {
+		m.showHelp = false
+		return m, nil
+	}
 	switch {
 	case key.Matches(msg, m.keys.Help):
 		m.showHelp = !m.showHelp
 		return m, nil
-	case key.Matches(msg, m.keys.Pause):
-		return m, m.togglePause()
-	case key.Matches(msg, m.keys.RateUp):
-		return m, m.adjustInterval(-time.Second)
-	case key.Matches(msg, m.keys.RateDown):
+	case key.Matches(msg, m.keys.IntervalUp):
 		return m, m.adjustInterval(time.Second)
-	case key.Matches(msg, m.keys.Clear):
-		m.agg.Reset()
-		m.agg.SetState(stats.StateHealthy, "")
-		m.agg.Log(stats.LevelInfo, "stats cleared")
-		return m, nil
+	case key.Matches(msg, m.keys.IntervalDown):
+		return m, m.adjustInterval(-time.Second)
 	case key.Matches(msg, m.keys.Reconfigure):
 		return m, m.reconfigureCmd()
 	}
@@ -323,26 +361,6 @@ func (m *AppModel) shutdownAndQuit() tea.Cmd {
 	)
 }
 
-func (m *AppModel) togglePause() tea.Cmd {
-	pl := m.pl
-	if pl == nil {
-		return nil
-	}
-	target := !pl.Paused()
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := pl.SetPaused(ctx, target); err != nil {
-			m.agg.Log(stats.LevelError, "pause: "+err.Error())
-		} else if target {
-			m.agg.Log(stats.LevelInfo, "paused")
-		} else {
-			m.agg.Log(stats.LevelInfo, "resumed")
-		}
-		return nil
-	}
-}
-
 func (m *AppModel) adjustInterval(delta time.Duration) tea.Cmd {
 	pl := m.pl
 	if pl == nil {
@@ -354,32 +372,46 @@ func (m *AppModel) adjustInterval(delta time.Duration) tea.Cmd {
 		return nil
 	}
 	m.interval = target
+	cfg := m.cfg
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := pl.SetInterval(ctx, target); err != nil {
 			m.agg.Log(stats.LevelError, "set interval: "+err.Error())
-		} else {
-			m.agg.Log(stats.LevelInfo, "interval → "+target.String())
+			return nil
+		}
+		m.agg.Log(stats.LevelInfo, "interval → "+target.String())
+		if cfg != nil {
+			cfg.Interval = target.String()
+			if err := config.Save(cfg); err != nil {
+				m.agg.Log(stats.LevelWarn, "save interval: "+err.Error())
+			}
 		}
 		return nil
 	}
 }
 
-// reconfigureCmd shuts the pipeline down and queues a reconfigureReadyMsg
-// that Update handles on the main goroutine — model mutation belongs there,
-// not inside a Cmd.
+// reconfigureCmd flips the model to the wizard synchronously so the user
+// gets immediate feedback, then shuts down the prior pipeline in a
+// fire-and-forget Cmd. Without the synchronous flip, the screen stays on
+// the dashboard for as long as scraper.Shutdown takes to drain (often
+// seconds) and the keypress looks ignored.
 func (m *AppModel) reconfigureCmd() tea.Cmd {
 	pl := m.pl
+	m.pl = nil
 	m.reconfigure = true
-	return func() tea.Msg {
-		if pl != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = pl.Shutdown(ctx)
-		}
-		return reconfigureReadyMsg{}
-	}
+	m.beginWizard()
+	return tea.Batch(
+		m.wizard.Init(),
+		func() tea.Msg {
+			if pl != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = pl.Shutdown(ctx)
+			}
+			return nil
+		},
+	)
 }
 
 func (m *AppModel) beginWizard() *AppModel {
@@ -389,9 +421,9 @@ func (m *AppModel) beginWizard() *AppModel {
 }
 
 func (m *AppModel) resizeSparkline() {
-	// Reserve room for side text in the points-per-sec row. The sparkline
-	// occupies most of the width.
-	w := max(20, m.width-35)
+	// Sparkline sits on its own row beneath the header line, so it can
+	// claim the full dashboard width minus a small indent margin.
+	w := max(20, m.dashboardWidth()-2)
 	m.spark.Resize(w, 3)
 }
 
@@ -428,46 +460,59 @@ func (m *AppModel) dashboardView() string {
 		cfg = &config.Config{}
 	}
 
-	dot := statusDot(s.State)
-	header := titleStyle.Render("axiom-hostmetrics") + "   " + dot + " " + s.State.String()
+	status := statusStyle(s.State)
+	title := titleStyle.Render("axiom-hostmetrics")
+	statusText := "● " + s.State.String()
+	gap := max(1, m.dashboardWidth()-lipgloss.Width(title)-lipgloss.Width(statusText))
+	header := title + valueStyle.Render(strings.Repeat(" ", gap)) + status.Render(statusText)
 
-	paused := ""
-	if m.pl != nil && m.pl.Paused() {
-		paused = "   " + errorStyle.Render("[PAUSED]")
-	}
 	intervalStr := m.interval.String()
 	if m.interval == 0 {
 		intervalStr = cfg.Interval
 	}
 
-	configLine1 := labelStyle.Render("Dataset:   ") + valueStyle.Render(cfg.Dataset) +
-		"   " + labelStyle.Render("Endpoint: ") + valueStyle.Render(short(cfg.Endpoint, 40))
-	configLine2 := labelStyle.Render("Token:     ") + valueStyle.Render(cfg.MaskedToken()) +
-		"   " + labelStyle.Render("Interval: ") + valueStyle.Render(intervalStr) + paused
+	// Pad left-column values to the width of the longer of dataset/token,
+	// plus a 2-col gap. That keeps the right-column labels (Endpoint,
+	// Interval) aligned across both rows while giving the variable-width
+	// endpoint string the maximum remaining room.
+	masked := cfg.MaskedToken()
+	leftValueWidth := max(lipgloss.Width(cfg.Dataset), lipgloss.Width(masked)) + 2
+	leftLabelW := lipgloss.Width("Dataset:  ") // "Token:    " has the same width
+	rightLabelW := lipgloss.Width("Endpoint: ") // "Interval: " has the same width
+	endpointMax := max(8, m.dashboardWidth()-leftLabelW-leftValueWidth-rightLabelW)
 
-	current := fmt.Sprintf("current: %s/s", humanFloat(s.PointsPerSec()))
-	total := fmt.Sprintf("total: %s", humanUint(s.PointsScraped))
+	configLine1 := dimLabelStyle.Render("Dataset:  ") + valueStyle.Render(padRight(cfg.Dataset, leftValueWidth)) +
+		dimLabelStyle.Render("Endpoint: ") + valueStyle.Render(short(cfg.Endpoint, endpointMax))
+	configLine2 := dimLabelStyle.Render("Token:    ") + valueStyle.Render(padRight(masked, leftValueWidth)) +
+		dimLabelStyle.Render("Interval: ") + valueStyle.Render(intervalStr)
+
 	sparkLine := strings.Split(m.spark.View(), "\n")
 	if len(sparkLine) == 0 {
 		sparkLine = []string{""}
 	}
-	ppsHeader := labelStyle.Render("Points/sec (2m)") + "   " + hintStyle.Render(current+"   "+total)
-	ppsBlock := ppsHeader + "\n" + sparkStyle.Render(strings.Join(sparkLine, "\n"))
+	latencyHeader := labelStyle.Render("Export latency") + valueStyle.Render("   ") + hintStyle.Render(fmt.Sprintf(
+		"p50: %s   p95: %s",
+		s.P50().Round(100*time.Microsecond),
+		s.P95().Round(100*time.Microsecond),
+	))
+	chartBlock := latencyHeader + "\n" + sparkStyle.Render(strings.Join(sparkLine, "\n"))
 
-	statsLine := fmt.Sprintf(
-		"%s %s   %s %s   %s %s   %s %d   %s %d",
-		labelStyle.Render("p50:"), s.P50().Round(100*time.Microsecond),
-		labelStyle.Render("p95:"), s.P95().Round(100*time.Microsecond),
-		labelStyle.Render("bytes:"), humanBytes(s.BytesSent),
-		labelStyle.Render("exports:"), s.Exports,
-		labelStyle.Render("errors:"), s.Errors,
-	)
+	statsLine := strings.Join([]string{
+		dimLabelStyle.Render("Rate:") + valueStyle.Render(" "+humanFloat(s.PointsPerSec())+"/s"),
+		dimLabelStyle.Render("Total:") + valueStyle.Render(" "+humanUint(s.PointsScraped)),
+		dimLabelStyle.Render("Bytes:") + valueStyle.Render(" "+humanBytes(s.BytesSent)),
+		dimLabelStyle.Render("Exports:") + valueStyle.Render(fmt.Sprintf(" %d", s.Exports)),
+		dimLabelStyle.Render("Errors:") + valueStyle.Render(fmt.Sprintf(" %d", s.Errors)),
+	}, valueStyle.Render("   "))
 
-	logsBlock := labelStyle.Render("Log") + "\n" + renderLogs(s.LogEntries, m.logHeight())
+	logsBlock := labelStyle.Render("Log") + "\n" + renderLogs(s.LogEntries, m.logHeight(), m.dashboardWidth())
 
-	footer := hintStyle.Render(strings.Join([]string{
-		"q quit", "p pause", "j/k rate", "r reconfigure", "c clear", "? help",
+	footerLeft := hintStyle.Render(strings.Join([]string{
+		"q quit", "j/k rate", "r reconfigure", "? help",
 	}, " · "))
+	footerRight := hintStyle.Render(buildVersion())
+	footerGap := max(1, m.dashboardWidth()-lipgloss.Width(footerLeft)-lipgloss.Width(footerRight))
+	footer := footerLeft + valueStyle.Render(strings.Repeat(" ", footerGap)) + footerRight
 
 	sep := hintStyle.Render(strings.Repeat("─", m.dashboardWidth()))
 
@@ -477,7 +522,7 @@ func (m *AppModel) dashboardView() string {
 		configLine1,
 		configLine2,
 		sep,
-		ppsBlock,
+		chartBlock,
 		statsLine,
 		sep,
 		logsBlock,
@@ -486,17 +531,19 @@ func (m *AppModel) dashboardView() string {
 	}, "\n")
 }
 
-// statusDot returns the colored status indicator for the given pipeline state.
-func statusDot(s stats.State) string {
+// statusStyle returns the lipgloss style for the given pipeline state.
+// Used for both the leading "●" dot and the state name beside it so they
+// read as one signal.
+func statusStyle(s stats.State) lipgloss.Style {
 	switch s {
 	case stats.StateHealthy:
-		return healthyDot
+		return healthyStyle
 	case stats.StateRetrying:
-		return retryingDot
+		return retryingStyle
 	case stats.StateFailed:
-		return failedDot
+		return failedStyle
 	}
-	return connectingDot
+	return connectingStyle
 }
 
 // dashboardWidth returns the rendered width budget; falls back to 80 if the
@@ -519,25 +566,75 @@ func (m *AppModel) logHeight() int {
 	return max(5, m.height-16)
 }
 
-func renderLogs(entries []stats.LogEntry, max int) string {
+// renderLogs builds a fixed-height log pane of exactly n rows. Each log
+// entry expands to as many visual rows as needed: embedded `\n`s become
+// continuation rows, and any chunk wider than the pane wraps to additional
+// continuation rows. Continuation rows are indented to align under the
+// message column. If the rendered content exceeds n rows, the oldest
+// visual rows fall off the top so the chart and footer below the pane
+// never shift.
+func renderLogs(entries []stats.LogEntry, n, width int) string {
+	const indent = "                " // 16 spaces; aligns under the message column ("HH:MM:SS LEVEL  ")
+	clip := max(8, width)
+
+	var visual []string
 	if len(entries) == 0 {
-		return hintStyle.Render("  (no log entries yet)")
+		visual = []string{hintStyle.Render("(no log entries yet)")}
+	} else {
+		for _, e := range entries {
+			chunks := strings.Split(e.Msg, "\n")
+			for i, c := range chunks {
+				c = strings.ReplaceAll(c, "\r", "")
+				c = strings.ReplaceAll(c, "\t", "  ")
+				prefix := indent
+				if i == 0 {
+					// Pad level to 5 chars ("ERROR" is widest) so the
+					// message column lines up across levels.
+					prefix = fmt.Sprintf("%s %-5s  ", e.Time.Format("15:04:05"), e.Level.String())
+				}
+				visual = append(visual, wrapLogChunk(prefix, indent, c, clip)...)
+			}
+		}
 	}
-	start := 0
-	if len(entries) > max {
-		start = len(entries) - max
+
+	// Clip oldest visual lines if we overflow; pad to n so layout below
+	// the pane (chart, footer, separators) stays put.
+	if len(visual) > n {
+		visual = visual[len(visual)-n:]
 	}
-	var b strings.Builder
-	for _, e := range entries[start:] {
-		b.WriteString("  ")
-		b.WriteString(e.Time.Format("15:04:05"))
-		b.WriteString(" ")
-		b.WriteString(e.Level.String())
-		b.WriteString("  ")
-		b.WriteString(e.Msg)
-		b.WriteString("\n")
+	for len(visual) < n {
+		visual = append([]string{""}, visual...)
 	}
-	return b.String()
+	return strings.Join(visual, "\n")
+}
+
+// wrapLogChunk renders one logical line of a log entry into as many
+// visual rows as needed, hard-wrapping at clip and prefixing the first
+// row with prefix and subsequent rows with cont. Each row is wrapped in
+// valueStyle so the bg stays black. Body slicing is byte-wise — log
+// messages are ASCII in practice; non-ASCII causes only minor column
+// drift.
+func wrapLogChunk(prefix, cont, body string, clip int) []string {
+	var out []string
+	rem := body
+	first := true
+	for {
+		curPrefix := cont
+		if first {
+			curPrefix = prefix
+			first = false
+		}
+		avail := max(1, clip-len(curPrefix))
+		if len(rem) <= avail {
+			out = append(out, valueStyle.Render(curPrefix+rem))
+			return out
+		}
+		out = append(out, valueStyle.Render(curPrefix+rem[:avail]))
+		rem = rem[avail:]
+		if rem == "" {
+			return out
+		}
+	}
 }
 
 func overlayHelp(behind string, width, height int, _ keyMap) string {
@@ -545,11 +642,9 @@ func overlayHelp(behind string, width, height int, _ keyMap) string {
 		labelStyle.Render("Keybinds"),
 		"",
 		"q  / ctrl+c   quit (flushes pending exports)",
-		"p             pause / resume scraping",
-		"j  / ↓        slower (interval +1s)",
-		"k  / ↑        faster (interval −1s)",
+		"k  / ↑        slower (interval +1s)",
+		"j  / ↓        faster (interval −1s)",
 		"r             reconfigure (re-enter wizard)",
-		"c             clear stats and log buffer",
 		"?             toggle this help",
 	}
 	box := helpBox.Render(strings.Join(lines, "\n"))
@@ -557,7 +652,8 @@ func overlayHelp(behind string, width, height int, _ keyMap) string {
 		return box + "\n\n" + behind
 	}
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box,
-		lipgloss.WithWhitespaceChars(" "))
+		lipgloss.WithWhitespaceChars(" "),
+		lipgloss.WithWhitespaceBackground(axiomBlack))
 }
 
 // --- formatting helpers ---
@@ -605,4 +701,16 @@ func short(s string, max int) string {
 		return s[:max]
 	}
 	return s[:max-1] + "…"
+}
+
+// padRight extends s with trailing spaces so its display width matches w.
+// Values longer than w are truncated with an ellipsis so the column stays
+// in place. Uses lipgloss.Width so any embedded ANSI sequences don't
+// double-count.
+func padRight(s string, w int) string {
+	cur := lipgloss.Width(s)
+	if cur >= w {
+		return short(s, w)
+	}
+	return s + strings.Repeat(" ", w-cur)
 }

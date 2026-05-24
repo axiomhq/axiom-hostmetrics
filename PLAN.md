@@ -286,25 +286,25 @@ Human verifies:
 
 ## Stage 7 — Polish & robustness
 
-- [ ] `internal/logging/logging.go`:
-  - [ ] Persistent log file at `$XDG_STATE_HOME/axiom-hostmetrics/log`
-  - [ ] Rotate at 5 MB, keep last 3 files
-  - [ ] All `stats.Log(...)` calls also write here
-  - [ ] **Never** log the token, even masked, in this file
-- [ ] Graceful shutdown:
-  - [ ] On quit, show a "flushing..." screen
-  - [ ] Call `pipeline.Shutdown(ctx)` with a 5s timeout
-  - [ ] Print final summary (exports, errors) to stderr on exit
-- [ ] `--reconfigure` CLI flag forces the wizard even if config exists
-- [ ] Self-metrics footer (optional, nice-to-have): RSS and CPU of the tui process itself via `runtime.MemStats`
-- [ ] Connection retry indicator: when exports fail repeatedly, state goes to `Retrying` and the dot turns yellow; after N consecutive failures, `Failed` and red
-- [ ] Final `README.md`:
-  - [ ] What it does, screenshot/asciinema
-  - [ ] Install / build instructions
-  - [ ] Config file location and schema
-  - [ ] Env vars
-  - [ ] Keybinds table
-  - [ ] Known limitations (interval change causes a brief gap; empty validation ping behavior)
+- [x] `internal/logging/logging.go`:
+  - [x] Persistent log file at `$XDG_STATE_HOME/axiom-hostmetrics/log`
+  - [x] Rotate at 5 MB, keep last 3 files
+  - [x] All `stats.Log(...)` calls also write here via `Aggregator.SetOnLog`
+  - [x] **Never** log the token: any line containing `xaat-` is dropped on write as a defensive guard
+- [x] Graceful shutdown:
+  - [x] On quit, show a "Flushing pending exports…" screen
+  - [x] Call `pipeline.Shutdown(ctx)` with a 5s timeout
+  - [x] Print final summary (exports, errors, points, bytes) to stderr on exit
+- [x] `--reconfigure` CLI flag forces the wizard even if config exists
+- [ ] Self-metrics footer (optional, nice-to-have) — **skipped**: optional per the plan, and the existing dashboard is already information-dense at 80×24.
+- [x] Connection retry indicator: meteredConsumer tracks consecutive failures; `≥3` flips state to `Retrying` (orange dot), `≥10` to `Failed` (red dot), one success resets to `Healthy` (green dot).
+- [x] Final `README.md`:
+  - [x] What it does, sample dashboard render
+  - [x] Install / build instructions
+  - [x] Config file location and schema
+  - [x] Env vars
+  - [x] Keybinds table
+  - [x] Known limitations (interval change causes a brief gap; empty validation ping behavior; host.name not populated)
 
 ### 🛑 HUMAN CHECKPOINT 7 (final)
 

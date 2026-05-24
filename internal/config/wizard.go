@@ -244,24 +244,39 @@ func (m WizardModel) buildConfig() *Config {
 	}
 }
 
+// Axiom brand palette — mirrored from internal/tui so wizard and dashboard
+// share a look. Orange is the accent, white the value text, grey the
+// chrome/labels, red for errors. The wizard paints on pure black.
 var (
+	axiomOrange = lipgloss.Color("#FF5C00")
+	axiomGrey   = lipgloss.Color("#808080")
+	axiomRed    = lipgloss.Color("#E5484D")
+	axiomBlack  = lipgloss.Color("#000000")
+
 	titleStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("205"))
+			Background(axiomBlack).
+			Foreground(axiomOrange)
 	labelStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("99"))
+			Background(axiomBlack).
+			Foreground(axiomGrey)
 	labelFocused = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.Color("212"))
+			Background(axiomBlack).
+			Foreground(axiomOrange)
 	hintStyle = lipgloss.NewStyle().
-			Faint(true)
+			Background(axiomBlack).
+			Foreground(axiomGrey)
 	errorStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("196")).
+			Background(axiomBlack).
+			Foreground(axiomRed).
 			Bold(true)
 	summaryStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.Color("99")).
+			Background(axiomBlack).
+			BorderForeground(axiomGrey).
+			BorderBackground(axiomBlack).
 			Padding(0, 1)
 )
 
@@ -322,9 +337,9 @@ func (m WizardModel) View() string {
 		b.WriteString("\n")
 	}
 
-	hint := "tab/shift-tab cycle · enter advance · esc cancel"
+	hint := "tab cycle · enter advance · ctrl+u clear field · esc cancel"
 	if m.focus == fieldEndpoint {
-		hint = "↑/↓ choose · tab cycle · enter advance · esc cancel"
+		hint = "↑/↓ choose · tab cycle · enter advance · ctrl+u clear field · esc cancel"
 	}
 	b.WriteString("\n")
 	b.WriteString(hintStyle.Render(hint))

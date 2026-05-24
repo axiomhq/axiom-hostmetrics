@@ -45,7 +45,7 @@ func TestDashboardView_RenderShape(t *testing.T) {
 		height:   30,
 		interval: 10 * time.Second,
 	}
-	m.spark.PushAll(m.snapshot.PointsPerSecSeries())
+	m.spark.PushAll(m.snapshot.LatencySeriesMs())
 	m.spark.Draw()
 
 	view := m.View()
@@ -57,11 +57,11 @@ func TestDashboardView_RenderShape(t *testing.T) {
 		"Token:",
 		"xaat-",
 		"Interval:",
-		"Points/sec",
+		"Export latency",
 		"p50:",
 		"p95:",
-		"exports:",
-		"errors:",
+		"Exports:",
+		"Errors:",
 		"Log",
 		"scrape ok",
 		"q quit",

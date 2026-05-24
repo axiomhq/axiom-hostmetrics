@@ -25,7 +25,6 @@ type Pipeline struct {
 	host     NopHost
 	interval time.Duration
 	started  bool
-	paused   bool
 }
 
 // New builds a pipeline from cfg. The pipeline is not started until Start
@@ -108,10 +107,12 @@ func (p *Pipeline) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-// SetInterval reconfigures the scraper's collection interval. The current
-// scraper is shut down, a new one is built, and started — there will be a
-// brief gap (single-digit milliseconds locally) while the swap happens. The
-// exporter is untouched.
+// SetInterval reconfigures the scraper's collection interval. When the
+// pipeline is running, the current scraper is shut down, a new one is
+// built, and started — there will be a brief gap (single-digit
+// milliseconds locally) while the swap happens. When pre-start, the
+// scraper is just rebuilt; Start will bring it up. The exporter is
+// untouched.
 func (p *Pipeline) SetInterval(ctx context.Context, d time.Duration) error {
 	if d < config.MinInterval || d > config.MaxInterval {
 		return fmt.Errorf("pipeline: interval %s out of range [%s, %s]",
@@ -120,13 +121,12 @@ func (p *Pipeline) SetInterval(ctx context.Context, d time.Duration) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.started {
-		p.interval = d
-		// Pre-start: just rebuild without starting.
 		scraper, err := BuildScraper(d, p.tap)
 		if err != nil {
 			return err
 		}
 		p.scraper = scraper
+		p.interval = d
 		return nil
 	}
 	if err := p.scraper.Shutdown(ctx); err != nil {
@@ -151,42 +151,3 @@ func (p *Pipeline) Interval() time.Duration {
 	return p.interval
 }
 
-// SetPaused toggles whether the scraper is running. Pausing shuts the
-// scraper down; unpausing rebuilds and starts it.
-func (p *Pipeline) SetPaused(ctx context.Context, paused bool) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if paused == p.paused {
-		return nil
-	}
-	if paused {
-		if p.started {
-			if err := p.scraper.Shutdown(ctx); err != nil {
-				return fmt.Errorf("pipeline: pause: shutdown scraper: %w", err)
-			}
-		}
-		p.paused = true
-		return nil
-	}
-	// Unpausing — build a fresh scraper (the old one is shut down and
-	// can't be restarted) and start it.
-	scraper, err := BuildScraper(p.interval, p.tap)
-	if err != nil {
-		return fmt.Errorf("pipeline: unpause: build scraper: %w", err)
-	}
-	if p.started {
-		if err := scraper.Start(ctx, p.host); err != nil {
-			return fmt.Errorf("pipeline: unpause: start scraper: %w", err)
-		}
-	}
-	p.scraper = scraper
-	p.paused = false
-	return nil
-}
-
-// Paused reports whether the scraper is currently paused.
-func (p *Pipeline) Paused() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.paused
-}

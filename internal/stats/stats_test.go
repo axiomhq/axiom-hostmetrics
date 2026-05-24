@@ -186,6 +186,23 @@ func TestTick_ComputesRate(t *testing.T) {
 	}
 }
 
+func TestPointsPerSec_AveragesRollingWindow(t *testing.T) {
+	a := New()
+	base := time.Unix(0, 0)
+	// Simulate a 10s scrape: spikes of 40/s once every 10 ticks. The latest
+	// sample alone would be 0 most of the time; the average over 8 ticks
+	// here is (40+40)/8 = 10.
+	rates := []int{0, 0, 0, 40, 0, 0, 0, 40}
+	for i, r := range rates {
+		a.RecordScrape(r)
+		a.Tick(base.Add(time.Duration(i+1) * time.Second))
+	}
+	got := a.Snapshot().PointsPerSec()
+	if got < 9.9 || got > 10.1 {
+		t.Errorf("PointsPerSec = %v, want ~10", got)
+	}
+}
+
 func TestPpsBuffer_Wraparound(t *testing.T) {
 	a := New()
 	base := time.Unix(0, 0)

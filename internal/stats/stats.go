@@ -109,6 +109,11 @@ type Aggregator struct {
 	// Baseline for Tick's rate computation.
 	lastTick       time.Time
 	lastTickPoints uint64
+
+	// onLog, if set, is invoked outside the aggregator's mutex after each
+	// Log call. Use this to fan a log entry out to a persistent sink (the
+	// logging package). The callback must be safe for concurrent calls.
+	onLog func(LogEntry)
 }
 
 // New returns a fresh Aggregator in StateConnecting.
@@ -165,9 +170,26 @@ func (a *Aggregator) RecordRetry() {
 }
 
 // Log appends an in-memory log entry. The buffer wraps at LogBufferSize.
+// If an OnLog hook is registered, it is invoked with the entry after the
+// internal lock is released — log lines therefore never carry the
+// aggregator mutex into IO.
 func (a *Aggregator) Log(level Level, msg string) {
+	e := LogEntry{Time: time.Now(), Level: level, Msg: msg}
 	a.mu.Lock()
-	a.logs.push(LogEntry{Time: time.Now(), Level: level, Msg: msg})
+	a.logs.push(e)
+	fn := a.onLog
+	a.mu.Unlock()
+	if fn != nil {
+		fn(e)
+	}
+}
+
+// SetOnLog registers a callback invoked after every Log call. The callback
+// must be safe for concurrent invocations and should return promptly; it
+// runs on the caller's goroutine without the aggregator mutex held.
+func (a *Aggregator) SetOnLog(fn func(LogEntry)) {
+	a.mu.Lock()
+	a.onLog = fn
 	a.mu.Unlock()
 }
 
@@ -202,7 +224,6 @@ func (a *Aggregator) Tick(now time.Time) {
 }
 
 // Reset zeroes counters and clears ring buffers. State is left untouched.
-// Used by the dashboard `c` keybind.
 func (a *Aggregator) Reset() {
 	a.mu.Lock()
 	a.pointsScraped = 0
@@ -278,13 +299,29 @@ func (s Snapshot) PointsPerSecSeries() []float64 {
 	return out
 }
 
-// PointsPerSec returns the most recent points-per-second sample, or 0 if no
-// samples have been recorded.
+// LatencySeriesMs returns recent export-latency samples in milliseconds,
+// oldest first. Drives the dashboard sparkline.
+func (s Snapshot) LatencySeriesMs() []float64 {
+	out := make([]float64, len(s.latencies))
+	for i, d := range s.latencies {
+		out[i] = float64(d) / float64(time.Millisecond)
+	}
+	return out
+}
+
+// PointsPerSec returns the mean points-per-second rate across the populated
+// portion of the rolling window (up to PpsBufferSize samples at 1 Hz). The
+// single-sample reading was 0 for most of every scrape interval — averaging
+// produces a steady number the dashboard can display without flicker.
 func (s Snapshot) PointsPerSec() float64 {
 	if len(s.pps) == 0 {
 		return 0
 	}
-	return s.pps[len(s.pps)-1].Rate
+	var sum float64
+	for _, p := range s.pps {
+		sum += p.Rate
+	}
+	return sum / float64(len(s.pps))
 }
 
 // percentile returns the nearest-rank percentile of durations.

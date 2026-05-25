@@ -64,6 +64,10 @@ override.
 All ten default `hostmetricsreceiver` scrapers are enabled: `cpu, load,
 memory, disk, filesystem, network, paging, processes, process, system`.
 
+Every batch carries a `host.name` resource attribute, resolved once at
+startup via `os.Hostname()`. If the call fails the attribute is omitted
+and a warning is written to the log.
+
 Wire format:
 
 - `POST <endpoint>/v1/metrics`
@@ -92,9 +96,6 @@ startup and the TUI continues without persistent logging.
   starts. This works against Axiom today; if a future server-side change
   begins rejecting empty payloads, the failure is surfaced verbatim with
   `r`/`q` offered — there is no silent downgrade to a synthetic point.
-- **Resource attributes.** The host-metrics receiver alone does not
-  populate `host.name`. Adding the `resourcedetection` processor is a
-  natural follow-up.
 
 ## Examples
 

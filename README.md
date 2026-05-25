@@ -1,5 +1,7 @@
 # axiom-hostmetrics [![CI](https://github.com/axiomhq/axiom-hostmetrics/actions/workflows/ci.yaml/badge.svg)](https://github.com/axiomhq/axiom-hostmetrics/actions/workflows/ci.yaml)
 
+![A screenshot of a terminal UI showing a latency graph and successful exports](./screenshot.png)
+
 A terminal UI that scrapes host metrics with the upstream OpenTelemetry
 `hostmetricsreceiver` and ships them to [Axiom](https://axiom.co) via OTLP/HTTP.
 

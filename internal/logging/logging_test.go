@@ -21,11 +21,11 @@ func TestWrite_BasicLine(t *testing.T) {
 	defer lg.Close()
 
 	entry := stats.LogEntry{Time: time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC), Level: stats.LevelInfo, Msg: "hello"}
-	if err := lg.Write(entry); err != nil {
-		t.Fatalf("Write: %v", err)
+	if werr := lg.Write(entry); werr != nil {
+		t.Fatalf("Write: %v", werr)
 	}
-	if err := lg.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
+	if cerr := lg.Close(); cerr != nil {
+		t.Fatalf("Close: %v", cerr)
 	}
 
 	data, err := os.ReadFile(path)
@@ -77,13 +77,13 @@ func TestRotation_KeepsThreeGenerations(t *testing.T) {
 	defer lg.Close()
 
 	for i := range 5 {
-		err := lg.Write(stats.LogEntry{
+		werr := lg.Write(stats.LogEntry{
 			Time:  time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC),
 			Level: stats.LevelInfo,
 			Msg:   "rotate me " + strings.Repeat("x", 10),
 		})
-		if err != nil {
-			t.Fatalf("Write %d: %v", i, err)
+		if werr != nil {
+			t.Fatalf("Write %d: %v", i, werr)
 		}
 	}
 	_ = lg.Close()
@@ -92,7 +92,7 @@ func TestRotation_KeepsThreeGenerations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadDir: %v", err)
 	}
-	var names []string
+	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}

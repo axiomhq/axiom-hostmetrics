@@ -95,14 +95,14 @@ func TestRecordExport_LatencyBufferWraparound(t *testing.T) {
 		t.Errorf("latencies len = %d, want %d", len(s.latencies), LatencyBufferSize)
 	}
 	// The oldest 50 should have been evicted: smallest preserved is 50µs.
-	min := s.latencies[0]
+	smallest := s.latencies[0]
 	for _, d := range s.latencies {
-		if d < min {
-			min = d
+		if d < smallest {
+			smallest = d
 		}
 	}
-	if min < 50*time.Microsecond {
-		t.Errorf("evicted samples leaked: min = %s, want >= 50µs", min)
+	if smallest < 50*time.Microsecond {
+		t.Errorf("evicted samples leaked: min = %s, want >= 50µs", smallest)
 	}
 }
 
@@ -325,7 +325,7 @@ func TestSnapshot_NoSharedSlices(t *testing.T) {
 
 // TestSnapshot_ConcurrentReaders ensures multiple goroutines can call
 // Snapshot while writes are in flight.
-func TestSnapshot_ConcurrentReaders(t *testing.T) {
+func TestSnapshot_ConcurrentReaders(_ *testing.T) {
 	a := New()
 	stop := make(chan struct{})
 	var wg sync.WaitGroup

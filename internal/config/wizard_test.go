@@ -4,15 +4,17 @@ import (
 	"testing"
 )
 
+const exampleCustomEndpoint = "https://my.example.com"
+
 func TestEndpointIdxFor(t *testing.T) {
 	tests := []struct {
 		in   string
 		want int
 	}{
 		{"", 0},
-		{"https://us-east-1.aws.edge.axiom.co", 0},
-		{"https://eu-central-1.aws.edge.axiom.co", 1},
-		{"https://my.example.com", customEndpointIdx},
+		{DefaultEndpoint, 0},
+		{endpointEUCentral1, 1},
+		{exampleCustomEndpoint, customEndpointIdx},
 		{"http://nonsense", customEndpointIdx},
 	}
 	for _, tc := range tests {
@@ -25,7 +27,7 @@ func TestEndpointIdxFor(t *testing.T) {
 func TestNewWizardModel_PresetEndpointSelected(t *testing.T) {
 	initial := &Config{
 		Version:  CurrentVersion,
-		Endpoint: "https://eu-central-1.aws.edge.axiom.co",
+		Endpoint: endpointEUCentral1,
 	}
 	m := NewWizard(initial)
 	if m.endpointIdx != 1 {
@@ -67,10 +69,10 @@ func TestWizardModel_BuildConfig_UsesSelectedEndpoint(t *testing.T) {
 	m := NewWizard(&Config{
 		Dataset:  "ds",
 		Token:    "xaat-test1234",
-		Endpoint: "https://eu-central-1.aws.edge.axiom.co",
+		Endpoint: endpointEUCentral1,
 	})
 	cfg := m.buildConfig()
-	if cfg.Endpoint != "https://eu-central-1.aws.edge.axiom.co" {
+	if cfg.Endpoint != endpointEUCentral1 {
 		t.Errorf("buildConfig Endpoint = %q", cfg.Endpoint)
 	}
 }
@@ -79,10 +81,10 @@ func TestWizardModel_BuildConfig_UsesCustomEndpoint(t *testing.T) {
 	m := NewWizard(&Config{
 		Dataset:  "ds",
 		Token:    "xaat-test1234",
-		Endpoint: "https://my.example.com",
+		Endpoint: exampleCustomEndpoint,
 	})
 	cfg := m.buildConfig()
-	if cfg.Endpoint != "https://my.example.com" {
+	if cfg.Endpoint != exampleCustomEndpoint {
 		t.Errorf("buildConfig Endpoint = %q", cfg.Endpoint)
 	}
 }

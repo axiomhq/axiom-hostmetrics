@@ -52,7 +52,7 @@ func run(endpoint, token, dataset string, interval, duration time.Duration, dryR
 		}))
 		defer srv.Close()
 		endpoint = srv.URL
-		token = "xaat-dryrun-not-a-real-token"
+		token = "xaat-dryrun-not-a-real-token" // #nosec G101 -- placeholder used only against the local dry-run capture server
 		dataset = "dryrun"
 		fmt.Printf("Dry-run capture server: %s\n", srv.URL)
 	}

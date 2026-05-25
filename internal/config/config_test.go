@@ -9,6 +9,12 @@ import (
 	"testing"
 )
 
+const (
+	wantTokenPrefixErr = "xaat-"
+	wantDatasetErr     = "dataset"
+	wantIntervalErr    = "interval"
+)
+
 func TestLoadFrom_MissingFile(t *testing.T) {
 	dir := t.TempDir()
 	_, err := LoadFrom(filepath.Join(dir, "does-not-exist.toml"))
@@ -23,10 +29,10 @@ func TestSaveLoad_RoundTrip(t *testing.T) {
 
 	original := &Config{
 		Version:  CurrentVersion,
-		Dataset:  "my-dataset",
+		Dataset:  placeholderDataset,
 		Endpoint: DefaultEndpoint,
 		Token:    "xaat-secrettoken1234",
-		Interval: "10s",
+		Interval: DefaultInterval,
 	}
 	if err := SaveTo(original, path); err != nil {
 		t.Fatalf("SaveTo: %v", err)
@@ -99,7 +105,7 @@ func TestLoadFrom_EnvOverridesPrecedence(t *testing.T) {
 	if loaded.Endpoint != "https://env.example.com" {
 		t.Errorf("Endpoint = %q, want env override", loaded.Endpoint)
 	}
-	if loaded.Interval != "10s" {
+	if loaded.Interval != DefaultInterval {
 		t.Errorf("Interval = %q, want value from file (no env override defined)", loaded.Interval)
 	}
 }
@@ -128,19 +134,19 @@ func TestValidate(t *testing.T) {
 	}{
 		{"valid", func(*Config) {}, ""},
 		{"empty token", func(c *Config) { c.Token = "" }, "token"},
-		{"token wrong prefix", func(c *Config) { c.Token = "xapt-something" }, "xaat-"},
-		{"token bare", func(c *Config) { c.Token = "somesecret1234" }, "xaat-"},
-		{"token just prefix", func(c *Config) { c.Token = "xaat-" }, "xaat-"},
+		{"token wrong prefix", func(c *Config) { c.Token = "xapt-something" }, wantTokenPrefixErr},
+		{"token bare", func(c *Config) { c.Token = "somesecret1234" }, wantTokenPrefixErr},
+		{"token just prefix", func(c *Config) { c.Token = wantTokenPrefixErr }, wantTokenPrefixErr},
 		{"token valid", func(c *Config) { c.Token = "xaat-a" }, ""},
-		{"empty dataset", func(c *Config) { c.Dataset = "" }, "dataset"},
-		{"dataset with space", func(c *Config) { c.Dataset = "bad name" }, "dataset"},
-		{"dataset with dot", func(c *Config) { c.Dataset = "bad.name" }, "dataset"},
+		{"empty dataset", func(c *Config) { c.Dataset = "" }, wantDatasetErr},
+		{"dataset with space", func(c *Config) { c.Dataset = "bad name" }, wantDatasetErr},
+		{"dataset with dot", func(c *Config) { c.Dataset = "bad.name" }, wantDatasetErr},
 		{"endpoint http", func(c *Config) { c.Endpoint = "http://example.com" }, "https"},
 		{"endpoint no host", func(c *Config) { c.Endpoint = "https://" }, "host"},
 		{"endpoint garbage", func(c *Config) { c.Endpoint = "://!!!" }, "endpoint"},
-		{"interval unparseable", func(c *Config) { c.Interval = "ten" }, "interval"},
-		{"interval too small", func(c *Config) { c.Interval = "500ms" }, "interval"},
-		{"interval too large", func(c *Config) { c.Interval = "5m" }, "interval"},
+		{"interval unparseable", func(c *Config) { c.Interval = "ten" }, wantIntervalErr},
+		{"interval too small", func(c *Config) { c.Interval = "500ms" }, wantIntervalErr},
+		{"interval too large", func(c *Config) { c.Interval = "5m" }, wantIntervalErr},
 		{"interval at min", func(c *Config) { c.Interval = "1s" }, ""},
 		{"interval at max", func(c *Config) { c.Interval = "60s" }, ""},
 		{"interval unset uses default", func(c *Config) { c.Interval = "" }, ""},
@@ -259,9 +265,9 @@ func TestLoadFrom_AppliesDefaultIntervalForMissingField(t *testing.T) {
 func validConfig() *Config {
 	return &Config{
 		Version:  CurrentVersion,
-		Dataset:  "my-dataset",
+		Dataset:  placeholderDataset,
 		Endpoint: DefaultEndpoint,
 		Token:    "xaat-secrettoken1234",
-		Interval: "10s",
+		Interval: DefaultInterval,
 	}
 }

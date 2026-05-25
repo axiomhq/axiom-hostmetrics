@@ -43,10 +43,10 @@ func main() {
 func run(endpoint, token, dataset string) error {
 	var captured *capturedRequest
 	if endpoint == "" {
-		srv, cap := startCaptureServer()
+		srv, cr := startCaptureServer()
 		defer srv.Close()
 		endpoint = srv.URL
-		captured = cap
+		captured = cr
 		fmt.Printf("Local capture server at %s\n", srv.URL)
 	}
 
@@ -179,24 +179,24 @@ func redactAuth(v string) string {
 // it receives and responds 200. The returned capturedRequest is populated by
 // the time the otlphttpexporter's ConsumeMetrics call returns.
 func startCaptureServer() (*httptest.Server, *capturedRequest) {
-	cap := &capturedRequest{}
+	cr := &capturedRequest{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		cap.method = r.Method
-		cap.path = r.URL.Path
-		cap.headers = r.Header.Clone()
+		cr.method = r.Method
+		cr.path = r.URL.Path
+		cr.headers = r.Header.Clone()
 		body, err := io.ReadAll(r.Body)
 		_ = r.Body.Close()
 		if err != nil && !errors.Is(err, io.EOF) {
-			cap.err = err
+			cr.err = err
 		}
-		cap.bodyLen = len(body)
+		cr.bodyLen = len(body)
 		if len(body) > 4 {
-			cap.bodyHead = body[:4]
+			cr.bodyHead = body[:4]
 		} else {
-			cap.bodyHead = body
+			cr.bodyHead = body
 		}
 		// Respond with an empty OK; the otlphttpexporter accepts a 200.
 		w.WriteHeader(http.StatusOK)
 	}))
-	return srv, cap
+	return srv, cr
 }

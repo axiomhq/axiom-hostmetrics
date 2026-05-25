@@ -150,4 +150,3 @@ func (p *Pipeline) Interval() time.Duration {
 	defer p.mu.Unlock()
 	return p.interval
 }
-

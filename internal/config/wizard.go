@@ -30,6 +30,11 @@ const (
 	numFields     = 4
 )
 
+const (
+	endpointEUCentral1 = "https://eu-central-1.aws.edge.axiom.co"
+	placeholderDataset = "my-dataset"
+)
+
 type endpointOpt struct {
 	label string
 	url   string
@@ -39,8 +44,8 @@ type endpointOpt struct {
 // The "Custom" entry must be last and have an empty url; customEndpointIdx
 // points at it.
 var endpointOptions = []endpointOpt{
-	{"https://us-east-1.aws.edge.axiom.co", "https://us-east-1.aws.edge.axiom.co"},
-	{"https://eu-central-1.aws.edge.axiom.co", "https://eu-central-1.aws.edge.axiom.co"},
+	{DefaultEndpoint, DefaultEndpoint},
+	{endpointEUCentral1, endpointEUCentral1},
 	{"Custom", ""},
 }
 
@@ -72,7 +77,7 @@ func NewWizard(initial *Config) WizardModel {
 	}
 
 	ds := textinput.New()
-	ds.Placeholder = "my-dataset"
+	ds.Placeholder = placeholderDataset
 	ds.CharLimit = 64
 	ds.Prompt = ""
 	ds.SetValue(initial.Dataset)

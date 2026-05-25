@@ -128,6 +128,8 @@ func (m *AppModel) Init() tea.Cmd {
 		return m.wizard.Init()
 	case stateValidating:
 		return validateCmd(m.cfg)
+	case stateValidationFailed, stateDashboard, stateShuttingDown:
+		return nil
 	}
 	return nil
 }
@@ -156,10 +158,9 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.shutdownAndQuit()
 		}
-		switch m.state {
+		switch m.state { //nolint:exhaustive // remaining states accept no key input here
 		case stateValidationFailed:
-			switch msg.String() {
-			case "r":
+			if msg.String() == "r" {
 				m.beginWizard()
 				return m, m.wizard.Init()
 			}
@@ -175,6 +176,8 @@ func (m *AppModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateValidation(msg)
 	case stateDashboard:
 		return m.updateDashboard(msg)
+	case stateShuttingDown:
+		return m, nil
 	}
 	return m, nil
 }
@@ -414,10 +417,9 @@ func (m *AppModel) reconfigureCmd() tea.Cmd {
 	)
 }
 
-func (m *AppModel) beginWizard() *AppModel {
+func (m *AppModel) beginWizard() {
 	m.state = stateWizard
 	m.wizard = config.NewWizard(m.cfg)
-	return m
 }
 
 func (m *AppModel) resizeSparkline() {
@@ -477,7 +479,7 @@ func (m *AppModel) dashboardView() string {
 	// endpoint string the maximum remaining room.
 	masked := cfg.MaskedToken()
 	leftValueWidth := max(lipgloss.Width(cfg.Dataset), lipgloss.Width(masked)) + 2
-	leftLabelW := lipgloss.Width("Dataset:  ") // "Token:    " has the same width
+	leftLabelW := lipgloss.Width("Dataset:  ")  // "Token:    " has the same width
 	rightLabelW := lipgloss.Width("Endpoint: ") // "Interval: " has the same width
 	endpointMax := max(8, m.dashboardWidth()-leftLabelW-leftValueWidth-rightLabelW)
 
@@ -542,6 +544,8 @@ func statusStyle(s stats.State) lipgloss.Style {
 		return retryingStyle
 	case stats.StateFailed:
 		return failedStyle
+	case stats.StateConnecting:
+		return connectingStyle
 	}
 	return connectingStyle
 }
@@ -693,14 +697,14 @@ func humanBytes(n uint64) string {
 	return fmt.Sprintf("%dB", n)
 }
 
-func short(s string, max int) string {
-	if len(s) <= max {
+func short(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	if max < 4 {
-		return s[:max]
+	if n < 4 {
+		return s[:n]
 	}
-	return s[:max-1] + "…"
+	return s[:n-1] + "…"
 }
 
 // padRight extends s with trailing spaces so its display width matches w.

@@ -99,14 +99,3 @@ startup and the TUI continues without persistent logging.
   begins rejecting empty payloads, the failure is surfaced verbatim with
   `r`/`q` offered — there is no silent downgrade to a synthetic point.
 
-## Examples
-
-The `examples/` directory contains small CLI utilities used during
-development that are still useful for ad-hoc diagnostics:
-
-- `examples/exporter-smoketest` — sends one synthetic gauge through the
-  OTLP exporter; defaults to a local capture server.
-- `examples/pipeline-smoketest` — runs the full receiver → tap → exporter
-  pipeline for a fixed duration.
-- `examples/validate-smoketest` — exercises `pipeline.Validate` to confirm
-  endpoint / token / dataset acceptance.

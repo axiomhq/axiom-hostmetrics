@@ -6,9 +6,8 @@ A terminal UI that scrapes host metrics with the upstream OpenTelemetry
 `hostmetricsreceiver` and ships them to [Axiom](https://axiom.co) via OTLP/HTTP.
 
 > [!WARNING]  
-> This is meant to provide an easy way to send Metrics to Axiom quickly--in
-> production systems please use the OTel collector with the host_metrics
-> receiver.
+> This is meant to provide an easy way to send Metrics to Axiom quickly—in
+> production systems please use the OTel collector with host_metrics.
 
 ## Install
 

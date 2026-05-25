@@ -1,28 +1,12 @@
-# axiom-hostmetrics
+# axiom-hostmetrics [![CI](https://github.com/axiomhq/axiom-hostmetrics/actions/workflows/ci.yaml/badge.svg)](https://github.com/axiomhq/axiom-hostmetrics/actions/workflows/ci.yaml)
 
 A terminal UI that scrapes host metrics with the upstream OpenTelemetry
 `hostmetricsreceiver` and ships them to [Axiom](https://axiom.co) via OTLP/HTTP.
 
-Single-host, interactive-only. Metrics only — no logs, no traces, no daemon
-mode. The dashboard is the application; closing the terminal closes the
-pipeline.
-
-```
-axiom-hostmetrics   ● healthy
-──────────────────────────────────────────────────────────────────────────
-Dataset:   production   Endpoint: https://us-east-1.aws.edge.axiom.co
-Token:     xaat-••••1234   Interval: 10s
-──────────────────────────────────────────────────────────────────────────
-Points/sec (2m)   current: 42.0/s   total: 12.8K
-  ▁▂▃▅▆▇█▇▆▅▃▂▁▂▃▅
-p50: 38ms   p95: 124ms   bytes: 1.4MB   exports: 128   errors: 0
-──────────────────────────────────────────────────────────────────────────
-Log
-  10:42:01 INFO  pipeline started
-  10:42:11 INFO  export ok
-──────────────────────────────────────────────────────────────────────────
-q quit · j/k rate · r reconfigure · ? help
-```
+> [!WARNING]  
+> This is meant to provide an easy way to send Metrics to Axiom quickly--in
+> production systems please use the OTel collector with the host_metrics
+> receiver.
 
 ## Install
 
@@ -74,16 +58,6 @@ it equals the default so the file stays minimal.
 
 Env vars are applied after the file loads. An empty env var does not
 override.
-
-## Keybinds
-
-| Key            | Action                                       |
-| -------------- | -------------------------------------------- |
-| `q`, `ctrl+c`  | Quit (waits up to 5s for pending exports)    |
-| `k`, `↑`       | Slower — interval +1s (max 60s)              |
-| `j`, `↓`       | Faster — interval −1s (min 1s)               |
-| `r`            | Reconfigure — re-enter the wizard            |
-| `?`            | Toggle help overlay                          |
 
 ## What it sends
 

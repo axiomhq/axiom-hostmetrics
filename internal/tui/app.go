@@ -512,7 +512,7 @@ func (m *AppModel) dashboardView() string {
 	footerLeft := hintStyle.Render(strings.Join([]string{
 		"q quit", "j/k rate", "r reconfigure", "? help",
 	}, " · "))
-	footerRight := hintStyle.Render(buildVersion())
+	footerRight := hintStyle.Render("axiom.co · " + buildVersion())
 	footerGap := max(1, m.dashboardWidth()-lipgloss.Width(footerLeft)-lipgloss.Width(footerRight))
 	footer := footerLeft + valueStyle.Render(strings.Repeat(" ", footerGap)) + footerRight
 

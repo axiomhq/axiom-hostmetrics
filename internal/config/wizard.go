@@ -277,19 +277,40 @@ var (
 			Background(axiomBlack).
 			Foreground(axiomRed).
 			Bold(true)
-	summaryStyle = lipgloss.NewStyle().
+	bannerStyle = lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
 			Background(axiomBlack).
 			BorderForeground(axiomGrey).
 			BorderBackground(axiomBlack).
 			Padding(0, 1)
+	bannerURLStyle = lipgloss.NewStyle().
+			Background(axiomBlack).
+			Foreground(axiomOrange)
 )
+
+func (m WizardModel) renderBanner() string {
+	body := "Axiom provides a dedicated high-cardinality metrics database.\n" +
+		"Create a metrics dataset at " +
+		bannerURLStyle.Render("https://app.axiom.co") +
+		" to get started."
+	w := m.width
+	if w == 0 {
+		w = 80
+	}
+	// Subtract the 2 border cols + 2 padding cols so the inner text width
+	// fits the chosen frame without lipgloss clipping the right edge.
+	inner := max(20, w-4)
+	return bannerStyle.Width(inner).Render(body)
+}
 
 // View satisfies tea.Model.
 func (m WizardModel) View() string {
 	var b strings.Builder
 
 	b.WriteString(titleStyle.Render("axiom-hostmetrics · first-run setup"))
+	b.WriteString("\n\n")
+
+	b.WriteString(m.renderBanner())
 	b.WriteString("\n\n")
 
 	b.WriteString(renderLabel("Dataset", m.focus == fieldDataset))
@@ -325,16 +346,6 @@ func (m WizardModel) View() string {
 
 	b.WriteString(renderLabel("Confirm", m.focus == fieldConfirm))
 	b.WriteString("\n")
-	summaryLines := []string{
-		fmt.Sprintf("Dataset:  %s", nonEmpty(strings.TrimSpace(m.dataset.Value()), "(empty)")),
-		fmt.Sprintf("Token:    %s", nonEmpty(MaskToken(strings.TrimSpace(m.token.Value())), "(empty)")),
-		fmt.Sprintf("Endpoint: %s", nonEmpty(m.endpointValue(), "(empty)")),
-	}
-	if m.interval != "" && m.interval != DefaultInterval {
-		summaryLines = append(summaryLines, fmt.Sprintf("Interval: %s", m.interval))
-	}
-	b.WriteString(summaryStyle.Render(strings.Join(summaryLines, "\n")))
-	b.WriteString("\n")
 
 	if m.err != "" {
 		b.WriteString("\n")
@@ -361,13 +372,6 @@ func renderLabel(name string, focused bool) string {
 		marker = "▸ "
 	}
 	return marker + style.Render(name)
-}
-
-func nonEmpty(s, fallback string) string {
-	if s == "" {
-		return fallback
-	}
-	return s
 }
 
 // wizardProgram wraps WizardModel with the bits Run needs to translate
